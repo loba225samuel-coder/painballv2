@@ -128,6 +128,52 @@ Adaptations mobiles :
 - **Rotation = pause** automatique, pour ne pas mourir pendant le reflow.
 - **Wake lock** : l'écran ne s'éteint pas pendant une partie (re-demandé au retour d'onglet).
 
+## Multijoueur progressif
+
+Le solo est inchangé. Depuis l’accueil, **MULTIJOUEUR** ouvre un écran dédié avec trois étapes :
+
+1. **COOP à 2, même écran** — deux joueurs, vagues partagées, pas de tir allié, réanimation en restant 1,5 s près du coéquipier à terre.
+2. **COOP en ligne, salon privé** — code à 6 caractères, lien d’invitation, salon prêt/pas prêt, reconnexion 20 s.
+3. **VERSUS 1 contre 1** — 90 s, réapparition rapide, chaque case peinte peut être volée à l’adversaire ; le territoire compte dans le score final.
+
+### Commandes du duo local
+
+| | Joueur 1 | Joueur 2 |
+| --- | --- | --- |
+| Clavier | WASD + souris · Espace tirer · Maj dash · R charger | Flèches · IJKL viser · Entrée tirer · Maj droit dash · Retour charger |
+| Manette | 1ʳᵉ manette si deux sont branchées | 2ᵉ manette, ou la seule manette branchée |
+| Mobile | Tactile (gauche bouge, droite vise, FEU/DASH/CHG) | Manette conseillée ; sinon préférez le mode en ligne |
+
+### Jouer en ligne tout de suite (local)
+
+```bash
+# terminal 1 : serveur de salons
+npx tsx server/index.ts
+
+# terminal 2 : front
+VITE_MULTIPLAYER_URL=ws://localhost:8787 npm run dev
+```
+
+Créez un salon, partagez le code, ouvrez une seconde fenêtre. Le serveur est autoritaire : il valide tirs, dégâts, scores et peinture.
+
+### Mettre le multijoueur en production
+
+1. Déployez le serveur avec le blueprint **`render.yaml`** (Render → New → Blueprint), ou sur Fly.io / un VPS avec `npx tsx server/index.ts`.
+2. Sur Netlify, ajoutez la variable d’environnement :
+   ```
+   VITE_MULTIPLAYER_URL=wss://votre-serveur.onrender.com
+   ```
+3. Redéployez le front. Sans cette variable, le duo local reste jouable et l’écran en ligne explique quoi configurer.
+
+Détails du protocole, variables et reconnexion : [`server/README.md`](./server/README.md).
+
+### Sous le capot
+
+- `src/game/rules.ts` : constantes communes (court, ennemis, joueur).
+- `src/game/mpSim.ts` : simulation pure, utilisée par le duo local **et** le serveur.
+- `src/game/multiplayer.ts` : rendu, entrées clavier/manettes/tactile, prédiction locale + réconciliation.
+- `server/index.ts` : salons WebSocket, 60 Hz, snapshots 20 Hz, heartbeat, limites anti-abus.
+
 ## Jouer
 
 | Clavier | Action | Tactile |
@@ -156,10 +202,17 @@ npx tsc --noEmit  # typage strict
 ```
 index.html                  méta plein écran, manifeste, favicon SVG inline, polices
 public/                     manifest.webmanifest (fullscreen + paysage) + icône d'installation
+render.yaml                 blueprint du serveur de salons (Render)
+.env.example                VITE_MULTIPLAYER_URL
 netlify.toml                build + publish + redirect + en-têtes + [dev]
 .nvmrc / .gitignore         parité Node avec Netlify, exclusions
 src/App.tsx                 monte le canvas, orchestre menu / jeu / pause / game-over
-src/game/engine.ts          boucle 60 fps, IA, collisions, peinture du sol, particules, tremblements
+src/game/engine.ts          boucle solo 60 fps, IA, collisions, peinture du sol, particules
+src/game/rules.ts           règles communes solo / multijoueur
+src/game/mpSim.ts           simulation multijoueur pure (local + serveur)
+src/game/multiplayer.ts     client multijoueur : rendu, entrées, réseau, prédiction
+src/game/mpProtocol.ts      messages client / serveur
+server/index.ts             serveur de salons autoritaire (ws)
 src/game/audio.ts           kit de SFX synthétisé (WebAudio)
 src/components/Hud.tsx      HUD in-game (jauge de peinture, vague, combo, couverture, munitions)
 src/components/Screens.tsx  démarrage, pause, game-over + signature du tableau
