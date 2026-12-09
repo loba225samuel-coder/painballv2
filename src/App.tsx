@@ -4,8 +4,10 @@ import { MultiplayerGame, type MpHud, type MpResult } from "@/game/multiplayer";
 import type { MpMode } from "@/game/mpSim";
 import Hud from "@/components/Hud";
 import Multiplayer from "@/components/Multiplayer";
+import Progression from "@/components/Progression";
 import { GameOverScreen, PauseScreen, StartScreen } from "@/components/Screens";
 import { bestScore, loadScores, saveScore, type ScoreRow } from "@/lib/scores";
+import { useProgression } from "@/hooks/useProgression";
 import { Maximize } from "lucide-react";
 
 const EMPTY_HUD: HudState = {
@@ -32,7 +34,6 @@ async function goFullscreen() {
     if (el.requestFullscreen) await el.requestFullscreen({ navigationUI: "hide" } as FullscreenOptions);
     else if (el.webkitRequestFullscreen) await el.webkitRequestFullscreen();
     else return false;
-    return true;
   } catch {
     return false;
   }
@@ -52,6 +53,12 @@ export default function App() {
   const mpRef = useRef<MultiplayerGame | null>(null);
   const wakeRef = useRef<{ release: () => void } | null>(null);
   const autoFsRef = useRef(false);
+  const appliedProfile = useRef<string | null>(null);
+  const lastSoloResult = useRef<RunResult | null>(null);
+  const lastMpResult = useRef<MpResult | null>(null);
+
+  const prog = useProgression();
+  const [progressOpen, setProgressOpen] = useState(false);
 
   const [active, setActive] = useState<"solo" | "mp">(() =>
     typeof window !== "undefined" && new URLSearchParams(window.location.search).get("mode") === "multi" ? "mp" : "solo"
@@ -127,7 +134,6 @@ export default function App() {
     };
   }, [active, say]);
 
-  // rotation : on pause le local, jamais le serveur
   useEffect(() => {
     if (!isTouch) return;
     if (active === "solo" && status === "playing") soloRef.current?.pause();
@@ -157,6 +163,70 @@ export default function App() {
     document.addEventListener("visibilitychange", relock);
     return () => document.removeEventListener("visibilitychange", relock);
   }, [active, status, mpHud.phase, mpHud.connection, isTouch]);
+
+  /* ---------------- progression cloud ---------------- */
+  const profileId = prog.profile?.id;
+  useEffect(() => {
+    const p = prog.profile;
+    if (!p || appliedProfile.current === p.id) return;
+    appliedProfile.current = p.id;
+    if (typeof p.settings.muted === "boolean") {
+      setMuted(p.settings.muted);
+      localStorage.setItem("pb.muted", p.settings.muted ? "1" : "0");
+      soloRef.current?.sfx.setMuted(p.settings.muted);
+      mpRef.current?.sfx.setMuted(p.settings.muted);
+    }
+    if (typeof p.settings.vibe === "boolean") {
+      setVibe(p.settings.vibe);
+      for (const g of [soloRef.current, mpRef.current]) {
+        if (g && g.vibeOn !== p.settings.vibe) g.toggleVibe();
+      }
+    }
+    if (p.display_name) localStorage.setItem("pb.name", p.display_name);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profileId]);
+
+  useEffect(() => {
+    if (!result || lastSoloResult.current === result) return;
+    lastSoloResult.current = result;
+    void prog.recordRun({
+      mode: "solo",
+      score: result.score,
+      wave: result.wave,
+      kills: result.kills,
+      shots: result.shots,
+      hits: result.hits,
+      max_combo: result.maxCombo,
+      coverage: result.coverage,
+      duration: result.time,
+      won: null,
+      details: { source: "solo" },
+    });
+  }, [result, prog.recordRun]);
+
+  useEffect(() => {
+    if (!mpResult || lastMpResult.current === mpResult) return;
+    lastMpResult.current = mpResult;
+    const me = mpResult.players.find((p) => p.isMe) ?? mpResult.players[0];
+    if (!me) return;
+    void prog.recordRun({
+      mode: mpResult.mode,
+      score: mpResult.mode === "versus" ? me.finalScore : me.score,
+      wave: mpResult.wave,
+      kills: me.kills,
+      shots: me.shots,
+      hits: me.hits,
+      max_combo: 0,
+      coverage: me.coverage,
+      duration: mpResult.time,
+      won: mpResult.mode === "versus" ? mpResult.winnerId === me.id : null,
+      details: {
+        transport: mpResult.transport,
+        teamScore: mpResult.teamScore,
+        players: mpResult.players.map((p) => ({ name: p.name, score: p.finalScore, kills: p.kills })),
+      },
+    });
+  }, [mpResult, prog.recordRun]);
 
   /* ---------------- actions ---------------- */
   const ensureFullscreen = useCallback(async () => {
@@ -224,13 +294,19 @@ export default function App() {
 
   const toggleMute = useCallback(() => {
     const g = active === "solo" ? soloRef.current : mpRef.current;
-    if (g) setMuted(g.toggleMute());
-  }, [active]);
+    if (!g) return;
+    const m = g.toggleMute();
+    setMuted(m);
+    void prog.saveSettings({ muted: m });
+  }, [active, prog.saveSettings]);
 
   const toggleVibe = useCallback(() => {
     const g = active === "solo" ? soloRef.current : mpRef.current;
-    if (g && "toggleVibe" in g) setVibe(g.toggleVibe());
-  }, [active]);
+    if (!g) return;
+    const v = g.toggleVibe();
+    setVibe(v);
+    void prog.saveSettings({ vibe: v });
+  }, [active, prog.saveSettings]);
 
   const toggleFullscreen = useCallback(async () => {
     if (fsElement()) {
@@ -253,13 +329,13 @@ export default function App() {
     mpRef.current?.resume();
   }, []);
 
-  // raccourcis clavier hors champs de saisie
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.code === "KeyM") return toggleMute();
       if (e.code === "KeyV") return toggleVibe();
       if (e.code === "KeyF") return void toggleFullscreen();
+      if (progressOpen && e.code === "Escape") return setProgressOpen(false);
       if (active === "solo") {
         const s = soloRef.current?.status;
         if (s === "menu" && (e.code === "Space" || e.code === "Enter")) { e.preventDefault(); void startSolo(); }
@@ -273,7 +349,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, mpResult, mpHud.hostId, mpHud.meId, startSolo, startLocal, toggleMute, toggleVibe, toggleFullscreen]);
+  }, [active, mpResult, mpHud.hostId, mpHud.meId, progressOpen, startSolo, startLocal, toggleMute, toggleVibe, toggleFullscreen]);
 
   const handleSave = useCallback((name: string) => {
     if (rank !== null || !result) return;
@@ -281,6 +357,8 @@ export default function App() {
     setRows(out.rows);
     setRank(out.rank - 1);
   }, [rank, result]);
+
+  const best = Math.max(bestScore(rows), prog.cloudBest);
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-court-900">
@@ -297,7 +375,8 @@ export default function App() {
               onPause={() => soloRef.current?.togglePause()} onMute={toggleMute} onVibe={toggleVibe} onFullscreen={() => void toggleFullscreen()} />
           )}
           {status === "menu" && (
-            <StartScreen onStart={() => void startSolo()} onMultiplayer={() => void openMultiplayer()} rows={rows} best={bestScore(rows)}
+            <StartScreen onStart={() => void startSolo()} onMultiplayer={() => void openMultiplayer()} onProgression={() => setProgressOpen(true)}
+              cloudStatus={prog.status} rows={rows} best={best}
               muted={muted} onMute={toggleMute} isTouch={isTouch} vibe={vibe} onVibe={toggleVibe}
               fullscreen={fullscreen} onFullscreen={() => void toggleFullscreen()} portrait={portrait} />
           )}
@@ -307,7 +386,8 @@ export default function App() {
           )}
           {status === "gameover" && result && (
             <GameOverScreen result={result} rows={rows} savedRank={rank} onSave={handleSave} onRestart={() => void startSolo()}
-              onMenu={() => soloRef.current?.toMenu()} isTouch={isTouch} muted={muted} onMute={toggleMute} />
+              onMenu={() => soloRef.current?.toMenu()} isTouch={isTouch} muted={muted} onMute={toggleMute}
+              cloudStatus={prog.status} onProgression={() => setProgressOpen(true)} />
           )}
         </>
       )}
@@ -318,6 +398,8 @@ export default function App() {
           result={mpResult}
           error={mpError}
           serverUrl={SERVER_URL}
+          initialName={prog.profile?.display_name}
+          onNameChange={(n) => void prog.rename(n)}
           muted={muted}
           vibe={vibe}
           isTouch={isTouch}
@@ -338,6 +420,8 @@ export default function App() {
           onFullscreen={() => void toggleFullscreen()}
         />
       )}
+
+      <Progression open={progressOpen} onClose={() => setProgressOpen(false)} prog={prog} />
 
       {toast && (
         <div className="pointer-events-none absolute inset-x-0 bottom-6 z-50 flex justify-center px-4">

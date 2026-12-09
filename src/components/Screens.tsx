@@ -19,6 +19,8 @@ import {
   RotateCw,
   Shield,
   Users,
+  Cloud,
+  CloudOff,
 } from "lucide-react";
 import type { RunResult } from "@/game/engine";
 import { fmtTime, type ScoreRow } from "@/lib/scores";
@@ -307,6 +309,8 @@ function Tips({ rows }: { rows: { icon: typeof Target; t: string; d: string }[] 
 function MobileStart({
   onStart,
   onMultiplayer,
+  onProgression,
+  cloudStatus,
   rows,
   best,
   muted,
@@ -362,6 +366,12 @@ function MobileStart({
           <div className="flex flex-wrap items-center gap-2">
             <MobileToggles vibe={vibe} onVibe={onVibe} fullscreen={fullscreen} onFullscreen={onFullscreen} />
             <MuteBtn muted={muted} onMute={onMute} />
+            {onProgression && (
+              <button onClick={onProgression} className="panel pointer-events-auto flex h-11 items-center gap-2 px-3 active:translate-y-0.5">
+                {cloudStatus === "guest" || cloudStatus === "account" ? <Cloud className="h-4 w-4 text-lime-hot" /> : <CloudOff className="h-4 w-4 text-gold" />}
+                <span className="font-cond text-[11px] font-extrabold tracking-[0.16em] text-chalk">PROGRESSION</span>
+              </button>
+            )}
             {best > 0 && (
               <span className="ml-auto flex items-center gap-1.5 font-cond text-[11px] font-extrabold tracking-[0.2em] text-gold">
                 <Trophy className="h-4 w-4" /> {best.toLocaleString()}
@@ -402,7 +412,7 @@ function MobileStart({
   );
 }
 
-function DesktopStart({ onStart, onMultiplayer, rows, best, muted, onMute }: StartProps) {
+function DesktopStart({ onStart, onMultiplayer, onProgression, cloudStatus, rows, best, muted, onMute }: StartProps) {
   return (
     <div className="scroll-thin absolute inset-0 overflow-y-auto">
       <div className="stripes h-2 w-full opacity-70" />
@@ -447,6 +457,12 @@ function DesktopStart({ onStart, onMultiplayer, rows, best, muted, onMute }: Sta
                 </span>
               )}
               <MuteBtn muted={muted} onMute={onMute} />
+              {onProgression && (
+                <button onClick={onProgression} className="panel pointer-events-auto flex h-11 items-center gap-2 px-3 transition hover:border-cyan-hot active:translate-y-0.5">
+                  {cloudStatus === "guest" || cloudStatus === "account" ? <Cloud className="h-4 w-4 text-lime-hot" /> : <CloudOff className="h-4 w-4 text-gold" />}
+                  <span className="font-cond text-[11px] font-extrabold tracking-[0.18em] text-chalk">PROGRESSION</span>
+                </button>
+              )}
             </div>
 
             <div className="mt-5 grid max-w-lg gap-2 sm:grid-cols-3">
@@ -490,6 +506,8 @@ function DesktopStart({ onStart, onMultiplayer, rows, best, muted, onMute }: Sta
 interface StartProps {
   onStart: () => void;
   onMultiplayer?: () => void;
+  onProgression?: () => void;
+  cloudStatus?: string;
   rows: ScoreRow[];
   best: number;
   muted: boolean;
@@ -588,6 +606,8 @@ export function GameOverScreen({
   isTouch,
   muted,
   onMute,
+  cloudStatus,
+  onProgression,
 }: {
   result: RunResult;
   rows: ScoreRow[];
@@ -598,6 +618,8 @@ export function GameOverScreen({
   isTouch: boolean;
   muted: boolean;
   onMute: () => void;
+  cloudStatus?: string;
+  onProgression?: () => void;
 }) {
   const [name, setName] = useState("ACE");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -631,6 +653,20 @@ export function GameOverScreen({
                 </div>
               </div>
             </div>
+            {onProgression && (
+              <button onClick={onProgression} className="panel mt-3 flex w-full items-center gap-2 px-3 py-2 text-left transition hover:border-cyan-hot active:translate-y-0.5">
+                {cloudStatus === "guest" || cloudStatus === "account" ? (
+                  <Cloud className="h-4 w-4 shrink-0 text-lime-hot" />
+                ) : (
+                  <CloudOff className="h-4 w-4 shrink-0 text-gold" />
+                )}
+                <span className="font-cond text-[11px] font-extrabold tracking-[0.16em] text-chalk">
+                  {cloudStatus === "guest" || cloudStatus === "account"
+                    ? "PARTIE ENVOYÉE AU CLOUD · VOIR MA PROGRESSION"
+                    : "SAUVEGARDE LOCALE · ACTIVER LE CLOUD"}
+                </span>
+              </button>
+            )}
             <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
               <Stat label="WAVE" value={String(result.wave)} />
               <Stat label="SPLATS" value={String(result.kills)} />
