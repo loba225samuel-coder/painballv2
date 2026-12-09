@@ -10,6 +10,9 @@ import {
   Vibrate,
   Maximize,
   Smartphone,
+  Save,
+  Check,
+  Loader2,
 } from "lucide-react";
 
 interface Props {
@@ -22,6 +25,9 @@ interface Props {
   onMute: () => void;
   onVibe: () => void;
   onFullscreen: () => void;
+  onSave: () => void;
+  saveBusy?: boolean;
+  justSaved?: boolean;
 }
 
 const tap =
@@ -37,6 +43,9 @@ export default function Hud({
   onMute,
   onVibe,
   onFullscreen,
+  onSave,
+  saveBusy,
+  justSaved,
 }: Props) {
   const hearts = Array.from({ length: hud.maxHp });
   const cov = Math.round(hud.coverage * 100);
@@ -149,6 +158,22 @@ export default function Hud({
             )}
           </div>
           <div className="pointer-events-auto flex flex-col gap-1.5">
+            <button
+              onClick={onSave}
+              disabled={saveBusy}
+              title="Sauvegarder la partie (Ctrl+S)"
+              aria-label="Sauvegarder la partie"
+              className={tap + (isTouch ? " h-11 w-11" : " h-9 gap-1 px-2") + (justSaved ? " border-lime-hot/80" : "")}
+            >
+              {saveBusy ? (
+                <Loader2 className="h-4 w-4 animate-spin text-cyan-hot" />
+              ) : justSaved ? (
+                <Check className="h-4 w-4 text-lime-hot" />
+              ) : (
+                <Save className="h-4 w-4 text-gold" />
+              )}
+              {!isTouch && <span className="font-cond text-[10px] font-extrabold tracking-[0.16em] text-chalk/85">{justSaved ? "OK" : "SAUVER"}</span>}
+            </button>
             <button onClick={onPause} aria-label="Pause" className={tap + (isTouch ? " h-12 w-12" : " h-9 w-9")}>
               <Pause className={isTouch ? "h-5 w-5 text-chalk" : "h-4 w-4 text-chalk/80"} />
             </button>

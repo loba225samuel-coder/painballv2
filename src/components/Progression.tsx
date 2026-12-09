@@ -20,6 +20,8 @@ import {
   User,
   Users,
   X,
+  Play,
+  Trash2,
 } from "lucide-react";
 import type { GameMode, ProgressionApi } from "@/hooks/useProgression";
 import { Splat } from "./Screens";
@@ -55,7 +57,7 @@ function Stat({ icon: Icon, label, value, big = false }: { icon: typeof User; la
   );
 }
 
-export default function Progression({ open, onClose, prog }: { open: boolean; onClose: () => void; prog: ProgressionApi }) {
+export default function Progression({ open, onClose, prog, onResume, onDeleteSave }: { open: boolean; onClose: () => void; prog: ProgressionApi; onResume?: () => void; onDeleteSave?: () => void }) {
   const [tab, setTab] = useState<GameMode>("solo");
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
@@ -155,6 +157,29 @@ export default function Progression({ open, onClose, prog }: { open: boolean; on
                   <div className="font-display text-3xl leading-none text-chalk">{(stats?.best_score ?? 0).toLocaleString()}</div>
                 </div>
               </div>
+
+              {prog.saveMeta && (
+                <div className="mt-4 border-2 border-lime-hot/60 bg-court-700/60 p-3">
+                  <div className="flex items-center gap-2">
+                    <History className="h-4 w-4 text-lime-hot" />
+                    <span className="font-cond text-[10px] font-extrabold tracking-[0.24em] text-moss">PARTIE EN COURS</span>
+                    <span className="ml-auto font-display text-sm text-chalk">VAGUE {prog.saveMeta.wave}</span>
+                  </div>
+                  <p className="mt-1 font-cond text-[11px] font-bold tracking-wide text-moss">{prog.saveMeta.label}</p>
+                  <div className="mt-2 flex gap-2">
+                    {onResume && (
+                      <button onClick={onResume} className="btn flex flex-1 items-center justify-center gap-2 bg-lime-hot py-2 text-xs text-court-900">
+                        <Play className="h-3.5 w-3.5 fill-current" /> REPRENDRE
+                      </button>
+                    )}
+                    {onDeleteSave && (
+                      <button onClick={onDeleteSave} aria-label="Supprimer la sauvegarde" className="panel flex h-9 w-9 items-center justify-center text-moss hover:border-magenta-hot hover:text-magenta-hot">
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {!signed ? (
                 <div className="mt-4">

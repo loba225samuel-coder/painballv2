@@ -35,15 +35,47 @@ export interface RunResult {
   time: number;
 }
 
+/** Partie solo en cours, sérialisable (localStorage + Supabase). */
+export interface SavedRun {
+  v: 1;
+  mode: "solo";
+  savedAt: number;
+  label: string;
+  world: { w: number; h: number };
+  player: Record<string, number>;
+  score: number;
+  wave: number;
+  kills: number;
+  shots: number;
+  hits: number;
+  streak: number;
+  comboT: number;
+  maxCombo: number;
+  time: number;
+  spawnT: number;
+  between: number;
+  maxAlive: number;
+  enemies: Enemy[];
+  pickups: Pickup[];
+  telegraphs: Telegraph[];
+  pending: EType[];
+  gw: number;
+  gh: number;
+  covered: number[];
+  coveredCount: number;
+  /** image PNG/WebP du calque de peinture, réduite pour tenir en base */
+  paint: string;
+}
+
 interface Callbacks {
   onHud: (h: HudState) => void;
   onStatus: (s: Status) => void;
   onGameOver: (r: RunResult) => void;
 }
 
-type EType = "grunt" | "rusher" | "sniper" | "boss";
+export type EType = "grunt" | "rusher" | "sniper" | "boss";
 
-interface Enemy {
+export interface Enemy {
   type: EType;
   x: number;
   y: number;
@@ -67,7 +99,7 @@ interface Enemy {
   born: number;
 }
 
-interface Bullet {
+export interface Bullet {
   x: number;
   y: number;
   vx: number;
@@ -95,7 +127,7 @@ interface Particle {
   text: string;
 }
 
-interface Pickup {
+export interface Pickup {
   x: number;
   y: number;
   vx: number;
@@ -104,7 +136,7 @@ interface Pickup {
   kind: 0 | 1 | 2; // ammo, med, power
 }
 
-interface Telegraph {
+export interface Telegraph {
   x: number;
   y: number;
   t: number;
@@ -175,6 +207,7 @@ export class PaintballGame {
   private splats = new Map<string, HTMLCanvasElement>();
   private glows = new Map<string, HTMLCanvasElement>();
   private splatV = 0;
+  private paintLoadId = 0;
 
   // entities
   private enemies: Enemy[] = [];
@@ -775,6 +808,7 @@ export class PaintballGame {
   }
 
   private clearPaint() {
+    this.paintLoadId++;
     const g = this.paintCtx;
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, this.W, this.H);
@@ -962,6 +996,161 @@ export class PaintballGame {
     this.spawnT = 0;
     this.trauma = 0;
     this.flashAmt = 0;
+  }
+
+  /* ---------------- sauvegarde en cours de partie ---------------- */
+
+  get canSave() {
+    return (this.status === "playing" || this.status === "paused") && this.wave > 0 && this.dying <= 0 && this.p.hp > 0;
+  }
+
+  saveSnapshot(): SavedRun | null {
+    if (!this.canSave) return null;
+    let paint = "";
+    try {
+      const c = document.createElement("canvas");
+      const scale = 0.5;
+      c.width = Math.max(1, Math.round(this.W * scale));
+      c.height = Math.max(1, Math.round(this.H * scale));
+      const g = c.getContext("2d")!;
+      g.drawImage(this.paint, 0, 0, c.width, c.height);
+      paint = c.toDataURL("image/webp", 0.72);
+      if (!paint.startsWith("data:image/webp")) paint = c.toDataURL("image/png");
+    } catch {
+      paint = "";
+    }
+    return {
+      v: 1,
+      mode: "solo",
+      savedAt: Date.now(),
+      label: `Vague ${this.wave} · ${Math.floor(this.score).toLocaleString("fr-FR")} pts`,
+      world: { w: this.W, h: this.H },
+      player: { ...this.p },
+      score: this.score,
+      wave: this.wave,
+      kills: this.kills,
+      shots: this.shots,
+      hits: this.hits,
+      streak: this.streak,
+      comboT: this.comboT,
+      maxCombo: this.maxCombo,
+      time: this.time,
+      spawnT: this.spawnT,
+      between: this.between,
+      maxAlive: this.maxAlive,
+      enemies: this.enemies.map((e) => ({ ...e })),
+      pickups: this.pickups.map((q) => ({ ...q })),
+      telegraphs: this.telegraphs.map((t) => ({ ...t })),
+      pending: [...this.pending],
+      gw: this.gw,
+      gh: this.gh,
+      covered: Array.from(this.covered),
+      coveredCount: this.coveredCount,
+      paint,
+    };
+  }
+
+  confirmSaved() {
+    this.sfx.pickup();
+    this.banner("SAUVEGARDÉ", "VAGUE " + this.wave + " · À PLUS TARD", COL.lime, 1.5);
+    this.flash(COL.lime, 0.16);
+  }
+
+  loadSaved(saved: SavedRun): boolean {
+    if (!saved || saved.v !== 1 || saved.mode !== "solo" || !saved.world || !saved.player) return false;
+    this.sfx.unlock();
+    this.resetRun();
+    const sx = this.W / Math.max(1, saved.world.w);
+    const sy = this.H / Math.max(1, saved.world.h);
+
+    this.score = saved.score || 0;
+    this.wave = Math.max(1, saved.wave || 1);
+    this.kills = saved.kills || 0;
+    this.shots = saved.shots || 0;
+    this.hits = saved.hits || 0;
+    this.streak = saved.streak || 0;
+    this.comboT = saved.comboT || 0;
+    this.maxCombo = saved.maxCombo || 0;
+    this.time = saved.time || 0;
+    this.spawnT = Math.max(0.25, saved.spawnT || 0.5);
+    this.between = Math.max(0, saved.between || 0);
+    this.maxAlive = saved.maxAlive || 8;
+    this.dying = 0;
+    this.hitstop = 0;
+    this.trauma = 0;
+    this.flashAmt = 0;
+    this.tutorialT = 0;
+
+    Object.assign(this.p, saved.player);
+    this.p.x *= sx;
+    this.p.y *= sy;
+    this.p.vx = 0;
+    this.p.vy = 0;
+    this.p.fireT = 0;
+    this.p.dashT = 0;
+    this.p.bloom = 0;
+    this.p.hitFlash = 0;
+    this.p.invuln = Math.max(1.5, this.p.invuln || 0);
+    this.collideRect(this.p, this.p.r);
+
+    this.enemies = (saved.enemies || []).map((e) => ({
+      ...e,
+      x: e.x * sx,
+      y: e.y * sy,
+      vx: 0,
+      vy: 0,
+      flash: 0,
+      born: Math.max(0.25, e.born || 0),
+    }));
+    for (const e of this.enemies) this.collideRect(e, e.r);
+    this.pickups = (saved.pickups || []).map((q) => ({ ...q, x: q.x * sx, y: q.y * sy, vx: 0, vy: 0 }));
+    this.telegraphs = (saved.telegraphs || []).map((t) => ({ ...t, x: t.x * sx, y: t.y * sy }));
+    this.pending = [...(saved.pending || [])];
+    this.bullets.length = 0;
+    this.parts.length = 0;
+    if (!this.enemies.length && !this.pending.length && !this.telegraphs.length && this.between <= 0) this.between = 1.2;
+
+    // couverture : on ré-échantillonne si la grille a changé (autre écran / orientation)
+    this.covered.fill(0);
+    this.coveredCount = 0;
+    const src = saved.covered || [];
+    if (saved.gw === this.gw && saved.gh === this.gh && src.length === this.covered.length) {
+      for (let i = 0; i < src.length; i++) {
+        if (src[i]) {
+          this.covered[i] = 1;
+          this.coveredCount++;
+        }
+      }
+    } else {
+      const gw = Math.max(1, saved.gw || 1);
+      const gh = Math.max(1, saved.gh || 1);
+      for (let y = 0; y < gh; y++) {
+        for (let x = 0; x < gw; x++) {
+          if (!src[y * gw + x]) continue;
+          this.mark(((x + 0.5) / gw) * this.W, ((y + 0.5) / gh) * this.H);
+        }
+      }
+    }
+
+    this.clearPaint();
+    const loadId = this.paintLoadId;
+    if (saved.paint) {
+      const img = new Image();
+      img.onload = () => {
+        if (this.dead || loadId !== this.paintLoadId) return;
+        this.paintCtx.clearRect(0, 0, this.W, this.H);
+        this.paintCtx.drawImage(img, 0, 0, this.W, this.H);
+      };
+      img.src = saved.paint;
+    }
+
+    this.last = 0;
+    this.setStatus("playing");
+    this.banner("PARTIE REPRISE", "VAGUE " + this.wave + " · ON CONTINUE", COL.player, 1.5);
+    this.sfx.wave();
+    this.addTrauma(0.22);
+    this.emitHud();
+    return true;
   }
 
   start() {

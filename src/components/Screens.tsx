@@ -21,6 +21,9 @@ import {
   Users,
   Cloud,
   CloudOff,
+  Save,
+  History,
+  Trash2,
 } from "lucide-react";
 import type { RunResult } from "@/game/engine";
 import { fmtTime, type ScoreRow } from "@/lib/scores";
@@ -270,6 +273,43 @@ const KEYS: [string, string][] = [
   ["P / ÉCHAP", "Pause"],
 ];
 
+function ContinueStrip({
+  meta,
+  onResume,
+  onDeleteSave,
+  busy,
+  compact = false,
+}: {
+  meta: { wave: number; score: number; savedAt: number; label: string };
+  onResume?: () => void;
+  onDeleteSave?: () => void;
+  busy?: boolean;
+  compact?: boolean;
+}) {
+  const when = new Date(meta.savedAt).toLocaleString("fr-FR", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+  return (
+    <div className={`panel anim-pop relative flex items-center gap-3 overflow-hidden border-lime-hot/60 ${compact ? "p-2.5" : "p-3"}`}>
+      <div className="stripes absolute inset-y-0 left-0 w-1.5 opacity-80" />
+      <History className="ml-2 h-5 w-5 shrink-0 text-lime-hot" />
+      <div className="min-w-0">
+        <div className="font-cond text-[10px] font-extrabold tracking-[0.24em] text-moss">PARTIE EN COURS</div>
+        <div className={`font-display leading-none text-chalk ${compact ? "text-base" : "text-xl"}`}>VAGUE {meta.wave}</div>
+        <div className="truncate font-cond text-[11px] font-bold tracking-wide text-moss">
+          {meta.score.toLocaleString("fr-FR")} pts · {when}
+        </div>
+      </div>
+      <button onClick={onResume} disabled={busy} className={`btn ml-auto flex shrink-0 items-center gap-2 bg-lime-hot text-court-900 disabled:opacity-50 ${compact ? "px-3 py-2 text-xs" : "px-4 py-2.5 text-sm"}`}>
+        <Play className="h-4 w-4 fill-current" /> {busy ? "…" : "REPRENDRE"}
+      </button>
+      {onDeleteSave && (
+        <button onClick={onDeleteSave} aria-label="Supprimer la sauvegarde" title="Supprimer la sauvegarde" className="panel flex h-9 w-9 shrink-0 items-center justify-center text-moss transition hover:border-magenta-hot hover:text-magenta-hot">
+          <Trash2 className="h-4 w-4" />
+        </button>
+      )}
+    </div>
+  );
+}
+
 function Logo({ small = false }: { small?: boolean }) {
   return (
     <h1
@@ -311,6 +351,10 @@ function MobileStart({
   onMultiplayer,
   onProgression,
   cloudStatus,
+  saveMeta,
+  onResume,
+  onDeleteSave,
+  resumeBusy,
   rows,
   best,
   muted,
@@ -363,6 +407,7 @@ function MobileStart({
 
         {/* zone pouce : action principale en bas */}
         <div className="mt-auto flex flex-col gap-3">
+          {saveMeta && onResume && <ContinueStrip meta={saveMeta} onResume={onResume} onDeleteSave={onDeleteSave} busy={resumeBusy} compact />}
           <div className="flex flex-wrap items-center gap-2">
             <MobileToggles vibe={vibe} onVibe={onVibe} fullscreen={fullscreen} onFullscreen={onFullscreen} />
             <MuteBtn muted={muted} onMute={onMute} />
@@ -412,7 +457,7 @@ function MobileStart({
   );
 }
 
-function DesktopStart({ onStart, onMultiplayer, onProgression, cloudStatus, rows, best, muted, onMute }: StartProps) {
+function DesktopStart({ onStart, onMultiplayer, onProgression, cloudStatus, saveMeta, onResume, onDeleteSave, resumeBusy, rows, best, muted, onMute }: StartProps) {
   return (
     <div className="scroll-thin absolute inset-0 overflow-y-auto">
       <div className="stripes h-2 w-full opacity-70" />
@@ -434,6 +479,12 @@ function DesktopStart({ onStart, onMultiplayer, onProgression, cloudStatus, rows
               Ton marqueur crache de la peinture néon. Chaque tir manqué tache le court, et le court rapporte :
               enchaîne les splats pour le multiplicateur, dash dans les tirs, tiens le plus de vagues possible.
             </p>
+
+            {saveMeta && onResume && (
+              <div className="mt-4 max-w-lg">
+                <ContinueStrip meta={saveMeta} onResume={onResume} onDeleteSave={onDeleteSave} busy={resumeBusy} />
+              </div>
+            )}
 
             <div className="mt-5 flex flex-wrap items-center gap-3">
               <Btn onClick={onStart} tone="cyan" className="text-base">
@@ -508,6 +559,10 @@ interface StartProps {
   onMultiplayer?: () => void;
   onProgression?: () => void;
   cloudStatus?: string;
+  saveMeta?: { wave: number; score: number; savedAt: number; label: string } | null;
+  onResume?: () => void;
+  onDeleteSave?: () => void;
+  resumeBusy?: boolean;
   rows: ScoreRow[];
   best: number;
   muted: boolean;
@@ -537,6 +592,8 @@ export function PauseScreen({
   vibe,
   onMute,
   onVibe,
+  onSaveQuit,
+  saveBusy,
 }: {
   onResume: () => void;
   onRestart: () => void;
@@ -548,6 +605,8 @@ export function PauseScreen({
   vibe: boolean;
   onMute: () => void;
   onVibe: () => void;
+  onSaveQuit?: () => void;
+  saveBusy?: boolean;
 }) {
   return (
     <div className="absolute inset-0 flex items-center justify-center bg-court-900/72 px-3 backdrop-blur-[3px]">
@@ -568,6 +627,11 @@ export function PauseScreen({
             <button onClick={onResume} className="btn flex w-full items-center justify-center gap-2 bg-cyan-hot py-3.5 text-base text-court-900">
               <Play className="h-5 w-5 fill-current" /> REPRENDRE
             </button>
+            {onSaveQuit && (
+              <button onClick={onSaveQuit} disabled={saveBusy} className="btn flex w-full items-center justify-center gap-2 bg-gold py-3 text-sm text-court-900 disabled:opacity-50">
+                <Save className="h-4 w-4" /> {saveBusy ? "SAUVEGARDE…" : "SAUVEGARDER ET QUITTER"}
+              </button>
+            )}
             <div className="flex gap-2">
               <button onClick={onRestart} className="btn flex flex-1 items-center justify-center gap-2 bg-magenta-hot py-3 text-sm text-court-900">
                 <RotateCcw className="h-4 w-4" /> REPRENDRE À ZÉRO

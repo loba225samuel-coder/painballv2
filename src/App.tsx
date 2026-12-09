@@ -59,6 +59,8 @@ export default function App() {
 
   const prog = useProgression();
   const [progressOpen, setProgressOpen] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
+  const [resumeBusy, setResumeBusy] = useState(false);
 
   const [active, setActive] = useState<"solo" | "mp">(() =>
     typeof window !== "undefined" && new URLSearchParams(window.location.search).get("mode") === "multi" ? "mp" : "solo"
@@ -329,9 +331,65 @@ export default function App() {
     mpRef.current?.resume();
   }, []);
 
+  /* ---------------- sauvegarde / reprise de partie ---------------- */
+  const saveCurrent = useCallback(async () => {
+    const g = soloRef.current;
+    const snap = g?.saveSnapshot();
+    if (!g || !snap) {
+      say("Sauvegarde impossible pour le moment");
+      return null;
+    }
+    const where = await prog.saveGame(snap);
+    g.confirmSaved();
+    setJustSaved(true);
+    window.setTimeout(() => setJustSaved(false), 1600);
+    say(where === "cloud" ? "Partie sauvegardée dans le cloud · Vague " + snap.wave : "Partie sauvegardée sur cet appareil · Vague " + snap.wave);
+    return where;
+  }, [prog.saveGame, say]);
+
+  const saveAndQuit = useCallback(async () => {
+    const ok = await saveCurrent();
+    if (ok) soloRef.current?.toMenu();
+  }, [saveCurrent]);
+
+  const resumeSaved = useCallback(async () => {
+    setResumeBusy(true);
+    const saved = await prog.loadSavedGame();
+    if (!saved) {
+      say("Aucune sauvegarde trouvée");
+      setResumeBusy(false);
+      return;
+    }
+    if (active !== "solo") {
+      setActive("solo");
+      await new Promise((r) => window.setTimeout(r, 120));
+    }
+    const ok = soloRef.current?.loadSaved(saved);
+    setResumeBusy(false);
+    if (!ok) {
+      say("Sauvegarde illisible");
+      return;
+    }
+    setResult(null);
+    setRank(null);
+    setProgressOpen(false);
+    await prog.deleteGame();
+    await ensureFullscreen();
+  }, [active, prog.loadSavedGame, prog.deleteGame, ensureFullscreen, say]);
+
+  const deleteSave = useCallback(async () => {
+    await prog.deleteGame();
+    say("Sauvegarde supprimée");
+  }, [prog.deleteGame, say]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if ((e.ctrlKey || e.metaKey) && e.code === "KeyS") {
+        e.preventDefault();
+        if (active === "solo" && (status === "playing" || status === "paused")) void saveCurrent();
+        return;
+      }
       if (e.code === "KeyM") return toggleMute();
       if (e.code === "KeyV") return toggleVibe();
       if (e.code === "KeyF") return void toggleFullscreen();
@@ -349,7 +407,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, mpResult, mpHud.hostId, mpHud.meId, progressOpen, startSolo, startLocal, toggleMute, toggleVibe, toggleFullscreen]);
+  }, [active, status, mpResult, mpHud.hostId, mpHud.meId, progressOpen, startSolo, startLocal, toggleMute, toggleVibe, toggleFullscreen, saveCurrent]);
 
   const handleSave = useCallback((name: string) => {
     if (rank !== null || !result) return;
@@ -372,17 +430,20 @@ export default function App() {
         <>
           {(status === "playing" || status === "paused") && (
             <Hud hud={hud} muted={muted} vibe={vibe} isTouch={isTouch} portrait={portrait}
-              onPause={() => soloRef.current?.togglePause()} onMute={toggleMute} onVibe={toggleVibe} onFullscreen={() => void toggleFullscreen()} />
+              onPause={() => soloRef.current?.togglePause()} onMute={toggleMute} onVibe={toggleVibe} onFullscreen={() => void toggleFullscreen()}
+              onSave={() => void saveCurrent()} saveBusy={prog.saveBusy} justSaved={justSaved} />
           )}
           {status === "menu" && (
             <StartScreen onStart={() => void startSolo()} onMultiplayer={() => void openMultiplayer()} onProgression={() => setProgressOpen(true)}
-              cloudStatus={prog.status} rows={rows} best={best}
+              cloudStatus={prog.status} saveMeta={prog.saveMeta} onResume={() => void resumeSaved()} onDeleteSave={() => void deleteSave()} resumeBusy={resumeBusy}
+              rows={rows} best={best}
               muted={muted} onMute={toggleMute} isTouch={isTouch} vibe={vibe} onVibe={toggleVibe}
               fullscreen={fullscreen} onFullscreen={() => void toggleFullscreen()} portrait={portrait} />
           )}
           {status === "paused" && (
             <PauseScreen onResume={() => soloRef.current?.resume()} onRestart={() => void startSolo()} onMenu={() => soloRef.current?.toMenu()}
-              wave={hud.wave} score={hud.score} isTouch={isTouch} muted={muted} vibe={vibe} onMute={toggleMute} onVibe={toggleVibe} />
+              wave={hud.wave} score={hud.score} isTouch={isTouch} muted={muted} vibe={vibe} onMute={toggleMute} onVibe={toggleVibe}
+              onSaveQuit={() => void saveAndQuit()} saveBusy={prog.saveBusy} />
           )}
           {status === "gameover" && result && (
             <GameOverScreen result={result} rows={rows} savedRank={rank} onSave={handleSave} onRestart={() => void startSolo()}
@@ -421,7 +482,8 @@ export default function App() {
         />
       )}
 
-      <Progression open={progressOpen} onClose={() => setProgressOpen(false)} prog={prog} />
+      <Progression open={progressOpen} onClose={() => setProgressOpen(false)} prog={prog}
+        onResume={() => void resumeSaved()} onDeleteSave={() => void deleteSave()} />
 
       {toast && (
         <div className="pointer-events-none absolute inset-x-0 bottom-6 z-50 flex justify-center px-4">
