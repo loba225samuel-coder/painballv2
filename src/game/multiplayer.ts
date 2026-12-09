@@ -1,7 +1,8 @@
 /* Client multijoueur : duo local (même simulation) ou salon en ligne (autoritaire). */
 
 import { Sfx } from "./audio";
-import { COL, ENEMY_DEF, PAINTS, TAU, WORLD, clamp } from "./rules";
+import { BONUS, COL, ENEMY_DEF, PAINTS, TAU, WORLD, clamp } from "./rules";
+import type { BonusKind } from "./rules";
 import { addPlayer, coverage, createSim, defaultInput, drainEvents, finalScore, predictMotion, setInput, startMatch, stepSim } from "./mpSim";
 import type { MpEvent, MpInput, MpMode, MpPhase, MpPlayer, SimState } from "./mpSim";
 import { PROTOCOL_VERSION } from "./mpProtocol";
@@ -9,6 +10,14 @@ import type { ClientMsg, ServerMsg } from "./mpProtocol";
 
 export type MpTransport = "local" | "online";
 export type MpConnection = "local" | "offline" | "connecting" | "online" | "reconnecting";
+
+export interface MpPower {
+  id: string;
+  name: string;
+  pct: number;
+  color: string;
+  charges?: number;
+}
 
 export interface MpHudPlayer {
   id: string;
@@ -31,6 +40,7 @@ export interface MpHudPlayer {
   ready: boolean;
   coverage: number;
   isMe: boolean;
+  powers: MpPower[];
 }
 
 export interface MpHud {
@@ -112,9 +122,10 @@ export class MultiplayerGame {
   private dpr = 1;
   private cssW = 1280;
   private cssH = 720;
-  private scale = 1;
-  private offX = 0;
-  private offY = 0;
+  private camX = WORLD.w / 2;
+  private camY = WORLD.h / 2;
+  private camZoom = 1;
+  private safe = { t: 0, r: 0, b: 0, l: 0 };
 
   private floor = document.createElement("canvas");
   private paint = document.createElement("canvas");
@@ -289,6 +300,7 @@ export class MultiplayerGame {
     }
 
     this.updateFx(dt);
+    this.updateCamera(dt);
     this.draw();
     this.hudT -= dt;
     if (this.hudT <= 0) {
@@ -482,7 +494,12 @@ export class MultiplayerGame {
     const r = this.canvas.getBoundingClientRect();
     const px = e.clientX - r.left;
     const py = e.clientY - r.top;
-    return { px, py, x: (px - this.offX) / this.scale, y: (py - this.offY) / this.scale };
+    return {
+      px,
+      py,
+      x: (px - this.cssW / 2) / this.camZoom + this.camX,
+      y: (py - this.cssH / 2) / this.camZoom + this.camY,
+    };
   }
 
   private onPointerDown = (e: PointerEvent) => {
@@ -644,6 +661,11 @@ export class MultiplayerGame {
     this.predPlayer.reload = me.reload;
     this.predPlayer.down = me.down;
     this.predPlayer.invuln = me.invuln;
+    this.predPlayer.shield = me.shield;
+    this.predPlayer.shieldT = me.shieldT;
+    this.predPlayer.explosive = me.explosive;
+    this.predPlayer.ricochetT = me.ricochetT;
+    this.predPlayer.rollerT = me.rollerT;
     const input = this.pending[this.pending.length - 1] ?? defaultInput();
     this.predPlayer.angle = input.aim;
     predictMotion(this.predPlayer, input, dt, s.bunkers);
@@ -742,6 +764,22 @@ export class MultiplayerGame {
         this.sfx.pickup();
       } else if (e.t === "dash") {
         this.ring(e.x, e.y, e.color, 46);
+      } else if (e.t === "shield") {
+        this.ring(e.x, e.y, "#7ef4ff", 64);
+        this.spray(e.x, e.y, "#7ef4ff", 12, 220);
+        if (mine || this.transport === "local") {
+          this.popText(e.x, e.y - 26, "BOUCLIER", "#7ef4ff", 18);
+          this.sfx.hit();
+          this.buzz(12);
+        }
+      } else if (e.t === "explode") {
+        this.splat(e.x, e.y, e.color, 150);
+        this.spray(e.x, e.y, e.color, 34, 380);
+        this.ring(e.x, e.y, COL.rusher, 130);
+        this.trauma = Math.min(1, this.trauma + 0.5);
+        this.flashAmt = 0.2;
+        this.flashCol = COL.rusher;
+        this.sfx.splat();
       } else if (e.t === "pickup") {
         this.ring(e.x, e.y, e.color, 54);
         this.popText(e.x, e.y - 12, e.text, e.color, 18);
@@ -796,6 +834,13 @@ export class MultiplayerGame {
 
   private hudPlayer(p: MpPlayer, s: SimState): MpHudPlayer {
     const cells = s.ownerCells[p.slot] ?? 0;
+    const powers: MpPower[] = [];
+    if (p.rapidT > 0) powers.push({ id: "rapid", name: "OVERCLOCK", pct: p.rapidT / 5, color: COL.player });
+    if (p.tripleT > 0) powers.push({ id: "triple", name: "TRIPLE", pct: p.tripleT / 9, color: COL.boss });
+    if (p.shield > 0) powers.push({ id: "shield", name: "BOUCLIER", pct: p.shieldT / 10, color: "#7ef4ff", charges: p.shield });
+    if (p.ricochetT > 0) powers.push({ id: "ricochet", name: "RICOCHET", pct: p.ricochetT / 8, color: COL.sniper });
+    if (p.explosive > 0) powers.push({ id: "explosive", name: "EXPLOSIF", pct: 1, color: COL.rusher, charges: p.explosive });
+    if (p.rollerT > 0) powers.push({ id: "roller", name: "ROULEAU", pct: p.rollerT / 6, color: COL.lime });
     return {
       id: p.id,
       name: p.name,
@@ -817,6 +862,7 @@ export class MultiplayerGame {
       ready: p.ready,
       coverage: cells / Math.max(1, s.gw * s.gh),
       isMe: p.id === this.meId,
+      powers,
     };
   }
 
@@ -854,24 +900,34 @@ export class MultiplayerGame {
   /* ---------------- rendu ---------------- */
 
   resize() {
-    const rect = this.canvas.getBoundingClientRect();
-    const cssW = Math.max(280, rect.width || window.innerWidth);
-    const cssH = Math.max(240, rect.height || window.innerHeight);
+    const host = this.canvas.parentElement ?? this.canvas;
+    const rect = host.getBoundingClientRect();
+    const vw = window.visualViewport?.width ?? window.innerWidth;
+    const vh = window.visualViewport?.height ?? window.innerHeight;
+    const cssW = Math.max(280, Math.round(rect.width || vw));
+    const cssH = Math.max(240, Math.round(rect.height || vh));
     const raw = window.devicePixelRatio || 1;
     this.dpr = cssW * cssH > 1_350_000 ? Math.min(1.25, raw) : Math.min(2, raw);
     this.cssW = cssW;
     this.cssH = cssH;
     this.canvas.width = Math.round(cssW * this.dpr);
     this.canvas.height = Math.round(cssH * this.dpr);
-    this.canvas.style.width = cssW + "px";
-    this.canvas.style.height = cssH + "px";
-    this.scale = Math.min(cssW / WORLD.w, cssH / WORLD.h) * 0.98;
-    this.offX = (cssW - WORLD.w * this.scale) / 2;
-    this.offY = (cssH - WORLD.h * this.scale) / 2;
+    this.canvas.style.width = "100%";
+    this.canvas.style.height = "100%";
+    try {
+      const cs = getComputedStyle(document.documentElement);
+      this.safe.t = parseFloat(cs.getPropertyValue("--sa-t")) || 0;
+      this.safe.r = parseFloat(cs.getPropertyValue("--sa-r")) || 0;
+      this.safe.b = parseFloat(cs.getPropertyValue("--sa-b")) || 0;
+      this.safe.l = parseFloat(cs.getPropertyValue("--sa-l")) || 0;
+    } catch { /* noop */ }
+    const cover = Math.max(cssW / WORLD.w, cssH / WORLD.h);
+    // pas de transition sous le cover : sinon une bande noire apparaît à la rotation
+    this.camZoom = cover * (this.isTouch ? 1.1 : 1);
     const b = this.btn;
-    b.fire.r = clamp(Math.min(cssW, cssH) * 0.095, 36, 54);
-    b.fire.x = cssW - b.fire.r - 16;
-    b.fire.y = cssH - b.fire.r - 18;
+    b.fire.r = clamp(Math.min(cssW, cssH) * 0.1, 38, 56);
+    b.fire.x = cssW - b.fire.r - 16 - this.safe.r;
+    b.fire.y = cssH - b.fire.r - 18 - this.safe.b;
     b.dash.r = b.fire.r * 0.78;
     b.dash.x = b.fire.x - b.fire.r - b.dash.r - 8;
     b.dash.y = b.fire.y - b.fire.r * 0.42;
@@ -880,9 +936,128 @@ export class MultiplayerGame {
     b.reload.y = b.fire.y - b.fire.r - b.reload.r - 6;
   }
 
+  /** Caméra plein écran : plus de bandes noires, on suit l'action. */
+  private updateCamera(dt: number) {
+    const s = this.state();
+    const cover = Math.max(this.cssW / WORLD.w, this.cssH / WORLD.h);
+    let targetZoom = cover * (this.isTouch ? 1.1 : 1);
+    let tx = WORLD.w / 2;
+    let ty = WORLD.h / 2;
+    const alive = s.players.filter((p) => !p.down);
+    if (this.transport === "online") {
+      const me = this.predPlayer ?? this.me();
+      if (me) { tx = me.x; ty = me.y; }
+    } else if (alive.length) {
+      tx = alive.reduce((a, p) => a + p.x, 0) / alive.length;
+      ty = alive.reduce((a, p) => a + p.y, 0) / alive.length;
+      if (alive.length === 2) {
+        const dx = Math.abs(alive[0].x - alive[1].x) + 420;
+        const dy = Math.abs(alive[0].y - alive[1].y) + 320;
+        const fit = Math.min(this.cssW / dx, this.cssH / dy);
+        targetZoom = clamp(Math.min(targetZoom, fit), cover, cover * 1.15);
+      }
+    }
+    const viewW = this.cssW / targetZoom;
+    const viewH = this.cssH / targetZoom;
+    const cx = viewW >= WORLD.w ? WORLD.w / 2 : clamp(tx, viewW / 2, WORLD.w - viewW / 2);
+    const cy = viewH >= WORLD.h ? WORLD.h / 2 : clamp(ty, viewH / 2, WORLD.h - viewH / 2);
+    const k = 1 - Math.exp(-9 * dt);
+    this.camZoom += (targetZoom - this.camZoom) * k;
+    this.camX += (cx - this.camX) * k;
+    this.camY += (cy - this.camY) * k;
+  }
+
+  private worldToScreen(x: number, y: number) {
+    return {
+      x: (x - this.camX) * this.camZoom + this.cssW / 2,
+      y: (y - this.camY) * this.camZoom + this.cssH / 2,
+    };
+  }
+
+  private drawMinimap(ctx: CanvasRenderingContext2D, s: SimState) {
+    const mw = clamp(this.cssW * 0.2, 84, 150);
+    const mh = (mw * WORLD.h) / WORLD.w;
+    const mx = this.cssW / 2 - mw / 2;
+    const portrait = this.cssH > this.cssW;
+    const my = portrait ? this.cssH - mh - 118 - this.safe.b : 10 + this.safe.t;
+    const k = mw / WORLD.w;
+    ctx.save();
+    ctx.globalAlpha = 0.82;
+    ctx.fillStyle = "rgba(5,16,13,0.78)";
+    ctx.strokeStyle = "rgba(44,71,64,0.95)";
+    ctx.lineWidth = 2;
+    ctx.fillRect(mx, my, mw, mh);
+    ctx.strokeRect(mx, my, mw, mh);
+    ctx.globalAlpha = 0.5;
+    ctx.fillStyle = "#2c4740";
+    for (const b of s.bunkers) ctx.fillRect(mx + (b.x - b.w / 2) * k, my + (b.y - b.h / 2) * k, b.w * k, b.h * k);
+    // viewport
+    const vw = this.cssW / this.camZoom;
+    const vh = this.cssH / this.camZoom;
+    ctx.globalAlpha = 0.55;
+    ctx.strokeStyle = COL.chalk;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(mx + (this.camX - vw / 2) * k, my + (this.camY - vh / 2) * k, vw * k, vh * k);
+    ctx.globalAlpha = 0.95;
+    for (const e of s.enemies) {
+      ctx.fillStyle = ENEMY_DEF[e.type].color;
+      ctx.fillRect(mx + e.x * k - 1.5, my + e.y * k - 1.5, 3, 3);
+    }
+    for (const p of s.players) {
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(mx + p.x * k, my + p.y * k, p.id === this.meId || this.transport === "local" ? 3 : 2.4, 0, TAU);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 0.7;
+    ctx.fillStyle = COL.chalk;
+    ctx.font = "700 8px 'Barlow Semi Condensed', Barlow, sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillText("CARTE", mx + 4, my + 3);
+    ctx.restore();
+  }
+
+  private drawOffscreen(ctx: CanvasRenderingContext2D, s: SimState) {
+    const m = 26;
+    const marks: { x: number; y: number; color: string; big: boolean }[] = [];
+    for (const e of s.enemies) marks.push({ x: e.x, y: e.y, color: ENEMY_DEF[e.type].color, big: e.type === "boss" });
+    for (const p of s.players) {
+      if (this.transport === "online" && p.id === this.meId) continue;
+      marks.push({ x: p.x, y: p.y, color: p.color, big: true });
+    }
+    let n = 0;
+    for (const q of marks) {
+      if (n > 10) break;
+      const pt = this.worldToScreen(q.x, q.y);
+      if (pt.x > m && pt.x < this.cssW - m && pt.y > m && pt.y < this.cssH - m) continue;
+      const cx = clamp(pt.x, m, this.cssW - m);
+      const cy = clamp(pt.y, m, this.cssH - m);
+      const a = Math.atan2(pt.y - this.cssH / 2, pt.x - this.cssW / 2);
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(a);
+      ctx.globalAlpha = 0.85;
+      ctx.fillStyle = q.color;
+      ctx.strokeStyle = "#05100d";
+      ctx.lineWidth = 2;
+      const r = q.big ? 10 : 7;
+      ctx.beginPath();
+      ctx.moveTo(r, 0);
+      ctx.lineTo(-r * 0.7, -r * 0.7);
+      ctx.lineTo(-r * 0.7, r * 0.7);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      n++;
+    }
+    ctx.globalAlpha = 1;
+  }
+
   private buildSprites() {
     const S = 80;
-    for (const c of [...PAINTS, COL.player, COL.lime, "#ffffff"]) {
+    for (const c of [...PAINTS, COL.player, COL.lime, "#ffffff", "#7ef4ff"]) {
       for (let v = 0; v < 4; v++) {
         const cv = document.createElement("canvas");
         cv.width = cv.height = S;
@@ -1034,8 +1209,9 @@ export class MultiplayerGame {
     const sx = Math.cos(this.time * 47) * sh;
     const sy = Math.sin(this.time * 39) * sh;
     ctx.save();
-    ctx.translate(this.offX + sx, this.offY + sy);
-    ctx.scale(this.scale, this.scale);
+    ctx.translate(this.cssW / 2 + sx, this.cssH / 2 + sy);
+    ctx.scale(this.camZoom, this.camZoom);
+    ctx.translate(-this.camX, -this.camY);
     ctx.drawImage(this.floor, -PAD, -PAD);
     ctx.drawImage(this.paint, 0, 0);
 
@@ -1088,20 +1264,50 @@ export class MultiplayerGame {
     ctx.restore();
   }
 
-  private drawPickup(ctx: CanvasRenderingContext2D, x: number, y: number, kind: number, t: number) {
-    const col = kind === 1 ? COL.lime : kind === 0 ? COL.player : COL.boss;
+  private drawPickup(ctx: CanvasRenderingContext2D, x: number, y: number, kind: BonusKind, t: number) {
+    const info = BONUS[kind];
+    const col = info.color;
     ctx.save();
     ctx.translate(x, y + Math.sin(this.time * 5 + x) * 3);
+    const glow = this.glows.get(col);
+    if (glow) {
+      ctx.globalAlpha = 0.45;
+      ctx.drawImage(glow, -30, -30, 60, 60);
+      ctx.globalAlpha = 1;
+    }
     if (t < 3) ctx.globalAlpha = 0.4 + 0.6 * Math.abs(Math.sin(t * 9));
     ctx.fillStyle = "#0b1210";
-    this.rr(ctx, -13, -11, 26, 22, 5); ctx.fill();
+    this.rr(ctx, -14, -12, 28, 24, 5); ctx.fill();
     ctx.fillStyle = col;
-    this.rr(ctx, -11, -9, 22, 18, 4); ctx.fill();
+    this.rr(ctx, -12, -10, 24, 20, 4); ctx.fill();
+    ctx.strokeStyle = "#0b1210";
     ctx.fillStyle = "#0b1210";
-    ctx.font = "700 14px Barlow, sans-serif";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(kind === 1 ? "+" : kind === 0 ? ">>" : "3x", 0, 1);
+    ctx.lineWidth = 2;
+    ctx.lineCap = "round";
+    if (kind === 0) {
+      ctx.font = "800 13px Barlow, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(">>", 0, 1);
+    } else if (kind === 1) {
+      ctx.beginPath(); ctx.moveTo(-5, 0); ctx.lineTo(5, 0); ctx.moveTo(0, -5); ctx.lineTo(0, 5); ctx.stroke();
+    } else if (kind === 2) {
+      for (let i = -1; i <= 1; i++) { ctx.beginPath(); ctx.arc(i * 5, 0, 2.2, 0, TAU); ctx.fill(); }
+    } else if (kind === 3) {
+      ctx.beginPath(); ctx.moveTo(0, -6); ctx.lineTo(6, -3); ctx.lineTo(6, 2); ctx.quadraticCurveTo(6, 6, 0, 8); ctx.quadraticCurveTo(-6, 6, -6, 2); ctx.lineTo(-6, -3); ctx.closePath(); ctx.stroke();
+    } else if (kind === 4) {
+      ctx.beginPath(); ctx.moveTo(-6, 5); ctx.lineTo(0, -4); ctx.lineTo(6, 5); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(3, -4); ctx.lineTo(6, -4); ctx.lineTo(6, -1); ctx.stroke();
+    } else if (kind === 5) {
+      ctx.beginPath(); ctx.arc(0, 2, 5, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(2, -3); ctx.quadraticCurveTo(5, -7, 7, -5); ctx.stroke();
+    } else {
+      ctx.fillRect(-7, -5, 10, 6);
+      ctx.beginPath(); ctx.moveTo(3, -2); ctx.lineTo(7, -2); ctx.lineTo(7, 5); ctx.stroke();
+    }
+    ctx.font = "800 9px 'Barlow Semi Condensed', Barlow, sans-serif";
+    ctx.textAlign = "center"; ctx.textBaseline = "top";
+    ctx.lineWidth = 3; ctx.strokeStyle = "rgba(5,16,13,0.9)";
+    ctx.strokeText(info.short, 0, 15);
+    ctx.fillStyle = col;
+    ctx.fillText(info.short, 0, 15);
     ctx.restore();
     ctx.globalAlpha = 1;
   }
@@ -1173,10 +1379,21 @@ export class MultiplayerGame {
     ctx.globalAlpha = blink ? 0.45 : 1;
     const gl = this.glows.get(p.color);
     if (gl) { ctx.globalAlpha = blink ? 0.25 : 0.5; ctx.drawImage(gl, -38, -38, 76, 76); ctx.globalAlpha = blink ? 0.45 : 1; }
+    if (p.shield > 0) {
+      ctx.save();
+      ctx.globalAlpha = 0.7 + 0.2 * Math.sin(this.time * 8);
+      ctx.strokeStyle = "#7ef4ff";
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(0, 0, p.r + 10, 0, TAU); ctx.stroke();
+      ctx.globalAlpha = 0.22;
+      ctx.fillStyle = "#7ef4ff";
+      ctx.beginPath(); ctx.arc(0, 0, p.r + 10, 0, TAU); ctx.fill();
+      ctx.restore();
+    }
     ctx.rotate(p.angle);
     ctx.fillStyle = "#132019";
     this.rr(ctx, 6, -5, 26, 10, 4); ctx.fill();
-    ctx.fillStyle = p.reload > 0 ? "#6f8b7f" : p.color;
+    ctx.fillStyle = p.reload > 0 ? "#6f8b7f" : p.explosive > 0 ? COL.rusher : p.color;
     this.rr(ctx, 24, -4, 8, 8, 3); ctx.fill();
     ctx.fillStyle = "#0b1210";
     this.rr(ctx, -15, -14, 30, 28, 11); ctx.fill();
@@ -1267,6 +1484,10 @@ export class MultiplayerGame {
       ctx.fillRect(0, 0, this.cssW, this.cssH);
       ctx.globalAlpha = 1;
     }
+    if (s.phase === "playing" || s.phase === "countdown") {
+      this.drawOffscreen(ctx, s);
+      this.drawMinimap(ctx, s);
+    }
     if (this.isTouch && (s.phase === "playing" || s.phase === "countdown")) this.drawTouch(ctx);
     let by = this.cssH * 0.28;
     for (const b of this.banners) {
@@ -1337,8 +1558,23 @@ export class MultiplayerGame {
       ctx.beginPath(); ctx.arc(bx + st.dx * R, by + st.dy * R, R * 0.38, 0, TAU); ctx.fill();
       ctx.restore();
     };
-    stick(this.stickMove, 22 + R, this.cssH - 22 - R, COL.player);
-    stick(this.stickAim, this.cssW - 26 - R, this.btn.reload.y - this.btn.reload.r - R - 12, COL.grunt);
+    stick(this.stickMove, 22 + this.safe.l + R, this.cssH - 22 - this.safe.b - R, COL.player);
+    stick(this.stickAim, this.cssW - 26 - this.safe.r - R, this.btn.reload.y - this.btn.reload.r - R - 12, COL.grunt);
+    if (!this.stickMove.active || !this.stickAim.active) {
+      ctx.save();
+      ctx.font = "700 10px 'Barlow Semi Condensed', Barlow, sans-serif";
+      ctx.textAlign = "center";
+      ctx.globalAlpha = 0.55;
+      if (!this.stickMove.active) {
+        ctx.fillStyle = COL.player;
+        ctx.fillText("BOUGER", 22 + this.safe.l + R, this.cssH - 22 - this.safe.b + 14);
+      }
+      if (!this.stickAim.active) {
+        ctx.fillStyle = COL.grunt;
+        ctx.fillText("VISER", this.cssW - 26 - this.safe.r - R, this.btn.reload.y - this.btn.reload.r - 2 * R - 18);
+      }
+      ctx.restore();
+    }
     const b = this.btn;
     const round = (bb: { x: number; y: number; r: number; press: number; id: number }, col: string, label: string) => {
       const rr = bb.r * (1 + bb.press * 0.5);

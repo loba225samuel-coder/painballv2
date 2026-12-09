@@ -12,7 +12,7 @@ import { Maximize } from "lucide-react";
 
 const EMPTY_HUD: HudState = {
   hp: 6, maxHp: 6, score: 0, wave: 1, combo: 1, comboPct: 0, enemies: 0, coverage: 0,
-  ammo: 12, mag: 12, time: 0, dashPct: 1, powerName: "", powerPct: 0,
+  ammo: 12, mag: 12, time: 0, dashPct: 1, powerName: "", powerPct: 0, powers: [],
 };
 
 const EMPTY_MP: MpHud = {
@@ -112,23 +112,51 @@ export default function App() {
     }
 
     let rt = 0;
+    const timers: number[] = [];
+    const engine = () => (active === "solo" ? soloRef.current : mpRef.current);
     const resize = () => {
       clearTimeout(rt);
-      rt = window.setTimeout(() => (active === "solo" ? soloRef.current : mpRef.current)?.resize(), 90);
+      rt = window.setTimeout(() => engine()?.resize(), 40);
     };
-    const onOrient = () => setPortrait(window.innerHeight > window.innerWidth);
-    const onFs = () => setFullscreen(!!fsElement());
+    // iOS/Android peuvent publier la nouvelle taille en plusieurs temps.
+    const burstResize = () => {
+      engine()?.resize();
+      resize();
+      timers.push(window.setTimeout(() => engine()?.resize(), 120));
+      timers.push(window.setTimeout(() => engine()?.resize(), 350));
+    };
+    const isPortraitNow = () => {
+      const type = screen.orientation?.type;
+      if (type) return type.startsWith("portrait");
+      return window.innerHeight > window.innerWidth;
+    };
+    const onOrient = () => {
+      setPortrait(isPortraitNow());
+      burstResize();
+    };
+    const onFs = () => {
+      setFullscreen(!!fsElement());
+      burstResize();
+    };
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(resize) : null;
+    if (ro && canvas.parentElement) ro.observe(canvas.parentElement);
+    window.visualViewport?.addEventListener("resize", resize);
     window.addEventListener("resize", resize);
     window.addEventListener("orientationchange", onOrient);
+    screen.orientation?.addEventListener?.("change", onOrient);
     document.addEventListener("fullscreenchange", onFs);
     document.addEventListener("webkitfullscreenchange", onFs);
     onOrient();
     return () => {
+      ro?.disconnect();
+      window.visualViewport?.removeEventListener("resize", resize);
       window.removeEventListener("resize", resize);
       window.removeEventListener("orientationchange", onOrient);
+      screen.orientation?.removeEventListener?.("change", onOrient);
       document.removeEventListener("fullscreenchange", onFs);
       document.removeEventListener("webkitfullscreenchange", onFs);
       clearTimeout(rt);
+      timers.forEach(clearTimeout);
       soloRef.current?.destroy();
       mpRef.current?.destroy();
       soloRef.current = null;
@@ -422,7 +450,7 @@ export default function App() {
     <div className="relative h-full w-full overflow-hidden bg-court-900">
       <canvas
         ref={canvasRef}
-        className={"absolute inset-0 h-full w-full " + ((active === "solo" && status === "playing") || (active === "mp" && mpHud.phase === "playing") ? "cursor-none" : "cursor-default")}
+        className={"absolute inset-0 block h-full w-full " + ((active === "solo" && status === "playing") || (active === "mp" && mpHud.phase === "playing") ? "cursor-none" : "cursor-default")}
       />
       <div className="scanlines pointer-events-none absolute inset-0 transition-opacity duration-300" style={{ opacity: active === "solo" && status === "playing" && !isTouch ? 1 : 0 }} />
 

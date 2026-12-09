@@ -32,12 +32,21 @@
 html,
 body,
 #root {
+  width: 100%;
   height: 100%;
   margin: 0;
   background: #070d0b;
   overscroll-behavior: none;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
+}
+
+#root {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
 }
 
 /* sur mobile, la page est figée : ni élastique, ni barre d'URL qui bouge */

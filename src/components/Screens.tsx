@@ -520,8 +520,8 @@ function DesktopStart({ onStart, onMultiplayer, onProgression, cloudStatus, save
               <Tips
                 rows={[
                   { icon: Target, t: "PEINS LE COURT", d: "la couverture verse un bonus à la fin de chaque vague." },
-                  { icon: Zap, t: "COMBO x6", d: "garde la chaîne d'éliminations sous 3,4 s." },
-                  { icon: Crosshair, t: "3 MUNITIONS", d: "overclock, triple jet, dash à i-frames." },
+                  { icon: Zap, t: "COMBO", d: "garde la chaîne d'éliminations sous 3,4 s." },
+                  { icon: Crosshair, t: "BONUS RAMASSABLES", d: "bouclier, ricochet, bille explosive, rouleau, overclock, triple jet." },
                 ]}
               />
             </div>

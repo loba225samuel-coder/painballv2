@@ -1,4 +1,5 @@
 import { Sfx } from "./audio";
+import { BONUS, DROP_TABLE, type BonusKind } from "./rules";
 
 /* ------------------------------------------------------------------ *
  * PAINTBALL 2D — top-down arcade paintball arena
@@ -6,6 +7,14 @@ import { Sfx } from "./audio";
  * ------------------------------------------------------------------ */
 
 export type Status = "menu" | "playing" | "paused" | "gameover";
+
+export interface PowerChip {
+  id: string;
+  name: string;
+  pct: number;
+  color: string;
+  charges?: number;
+}
 
 export interface HudState {
   hp: number;
@@ -22,6 +31,7 @@ export interface HudState {
   dashPct: number;
   powerName: string;
   powerPct: number;
+  powers: PowerChip[];
 }
 
 export interface RunResult {
@@ -109,6 +119,8 @@ export interface Bullet {
   dmg: number;
   color: string;
   foe: boolean;
+  bounces?: number;
+  explosive?: boolean;
 }
 
 interface Particle {
@@ -133,7 +145,7 @@ export interface Pickup {
   vx: number;
   vy: number;
   t: number;
-  kind: 0 | 1 | 2; // ammo, med, power
+  kind: BonusKind;
 }
 
 export interface Telegraph {
@@ -238,6 +250,12 @@ export class PaintballGame {
     dashY: 0,
     tripleT: 0,
     rapidT: 0,
+    shield: 0,
+    shieldT: 0,
+    ricochetT: 0,
+    explosive: 0,
+    rollerT: 0,
+    rollerTick: 0,
     hitFlash: 0,
     step: 0,
     reloadFrom: 0,
@@ -511,9 +529,28 @@ export class PaintballGame {
   /* ---------------- arena / view ---------------- */
 
   resize() {
-    const rect = this.canvas.getBoundingClientRect();
-    const cssW = Math.max(280, rect.width || window.innerWidth);
-    const cssH = Math.max(240, rect.height || window.innerHeight);
+    // Mesurer le conteneur, jamais le canvas : le canvas peut encore avoir
+    // sa taille en pixels de l'orientation précédente.
+    const host = this.canvas.parentElement ?? this.canvas;
+    const rect = host.getBoundingClientRect();
+    const vw = window.visualViewport?.width ?? window.innerWidth;
+    const vh = window.visualViewport?.height ?? window.innerHeight;
+    const cssW = Math.max(280, Math.round(rect.width || vw));
+    const cssH = Math.max(240, Math.round(rect.height || vh));
+    // préserver la partie en cours pendant une rotation / un redimensionnement
+    const prevW = this.W;
+    const prevH = this.H;
+    const prevGw = this.gw;
+    const prevGh = this.gh;
+    const inRun = this.status === "playing" || this.status === "paused";
+    const prevCovered = inRun && this.covered ? this.covered.slice() : null;
+    let prevPaint: HTMLCanvasElement | null = null;
+    if (inRun && this.paint.width > 0 && this.paint.height > 0) {
+      prevPaint = document.createElement("canvas");
+      prevPaint.width = this.paint.width;
+      prevPaint.height = this.paint.height;
+      prevPaint.getContext("2d")!.drawImage(this.paint, 0, 0);
+    }
     // adaptive pixel density: keep big phone screens glued to 60fps
     const raw = window.devicePixelRatio || 1;
     const dpr = cssW * cssH > 1_350_000 ? Math.min(1.25, raw) : Math.min(2, raw);
@@ -535,8 +572,8 @@ export class PaintballGame {
     this.H = cssH / s;
     this.canvas.width = Math.round(cssW * dpr);
     this.canvas.height = Math.round(cssH * dpr);
-    this.canvas.style.width = cssW + "px";
-    this.canvas.style.height = cssH + "px";
+    this.canvas.style.width = "100%";
+    this.canvas.style.height = "100%";
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.dpr = dpr;
 
@@ -561,6 +598,54 @@ export class PaintballGame {
     this.maxParts = this.isTouch ? 430 : 760;
 
     this.buildArena();
+
+    // re-projeter l'ancien monde dans le nouveau (même court, proportions conservées)
+    if (prevW > 0 && prevH > 0 && (inRun || this.enemies.length)) {
+      const sx = this.W / prevW;
+      const sy = this.H / prevH;
+      this.p.x *= sx;
+      this.p.y *= sy;
+      this.p.vx *= sx;
+      this.p.vy *= sy;
+      this.collideRect(this.p, this.p.r);
+      for (const e of this.enemies) {
+        e.x *= sx;
+        e.y *= sy;
+        e.vx *= sx;
+        e.vy *= sy;
+        this.collideRect(e, e.r);
+      }
+      for (const q of this.pickups) {
+        q.x *= sx;
+        q.y *= sy;
+      }
+      for (const t of this.telegraphs) {
+        t.x *= sx;
+        t.y *= sy;
+      }
+      this.bullets.length = 0;
+      this.parts.length = 0;
+      if (prevCovered && prevGw > 0 && prevGh > 0) {
+        this.covered.fill(0);
+        this.coveredCount = 0;
+        if (prevGw === this.gw && prevGh === this.gh && prevCovered.length === this.covered.length) {
+          for (let i = 0; i < prevCovered.length; i++) {
+            if (prevCovered[i]) {
+              this.covered[i] = 1;
+              this.coveredCount++;
+            }
+          }
+        } else {
+          for (let y = 0; y < prevGh; y++) {
+            for (let x = 0; x < prevGw; x++) {
+              if (!prevCovered[y * prevGw + x]) continue;
+              this.mark(((x + 0.5) / prevGw) * this.W, ((y + 0.5) / prevGh) * this.H);
+            }
+          }
+        }
+      }
+      if (prevPaint) this.paintCtx.drawImage(prevPaint, 0, 0, this.W, this.H);
+    }
   }
 
   /** cluster de boutons sous le pouce droit + Repères des sticks */
@@ -816,7 +901,7 @@ export class PaintballGame {
 
   private buildSprites() {
     const S = 88;
-    for (const c of [...PAINTS, "#ffffff", COL.chalk]) {
+    for (const c of [...PAINTS, "#ffffff", COL.chalk, "#7ef4ff"]) {
       for (let v = 0; v < 4; v++) {
         const cv = document.createElement("canvas");
         cv.width = S;
@@ -979,6 +1064,12 @@ export class PaintballGame {
       dashCd: 0,
       tripleT: 0,
       rapidT: 0,
+      shield: 0,
+      shieldT: 0,
+      ricochetT: 0,
+      explosive: 0,
+      rollerT: 0,
+      rollerTick: 0,
       hitFlash: 0,
       angle: -Math.PI / 2,
     });
@@ -1343,6 +1434,7 @@ export class PaintballGame {
     p.fireT = p.rapidT > 0 ? 0.062 : 0.108;
     p.bloom = Math.min(0.15, p.bloom + 0.035);
     const n = p.tripleT > 0 ? 3 : 1;
+    const explosiveShot = p.explosive > 0;
     for (let i = 0; i < n; i++) {
       const off = n === 1 ? 0 : (i - 1) * 0.13;
       const a = p.angle + off + rnd(-p.bloom, p.bloom);
@@ -1353,13 +1445,16 @@ export class PaintballGame {
         vx: Math.cos(a) * spd + p.vx * 0.22,
         vy: Math.sin(a) * spd + p.vy * 0.22,
         life: 1.25,
-        r: 5,
+        r: explosiveShot && i === 0 ? 7 : 5,
         dmg: 30,
-        color: COL.player,
+        color: explosiveShot && i === 0 ? COL.rusher : COL.player,
         foe: false,
+        bounces: p.ricochetT > 0 ? 1 : 0,
+        explosive: explosiveShot && i === 0,
       });
     }
     this.shots += n;
+    if (explosiveShot) p.explosive = Math.max(0, p.explosive - 1);
     // recoil + muzzle fx
     p.vx -= Math.cos(p.angle) * 42;
     p.vy -= Math.sin(p.angle) * 42;
@@ -1533,6 +1628,14 @@ export class PaintballGame {
 
   private emitHud() {
     const combo = this.comboMult();
+    const p = this.p;
+    const powers: PowerChip[] = [];
+    if (p.rapidT > 0) powers.push({ id: "rapid", name: "OVERCLOCK", pct: p.rapidT / 5, color: COL.player });
+    if (p.tripleT > 0) powers.push({ id: "triple", name: "TRIPLE JET", pct: p.tripleT / 9, color: COL.boss });
+    if (p.shield > 0) powers.push({ id: "shield", name: "BOUCLIER", pct: p.shieldT / 10, color: "#7ef4ff", charges: p.shield });
+    if (p.ricochetT > 0) powers.push({ id: "ricochet", name: "RICOCHET", pct: p.ricochetT / 8, color: COL.sniper });
+    if (p.explosive > 0) powers.push({ id: "explosive", name: "EXPLOSIF", pct: 1, color: COL.rusher, charges: p.explosive });
+    if (p.rollerT > 0) powers.push({ id: "roller", name: "ROULEAU", pct: p.rollerT / 6, color: COL.lime });
     this.cb.onHud({
       hp: Math.max(0, this.p.hp),
       maxHp: this.p.maxHp,
@@ -1546,8 +1649,9 @@ export class PaintballGame {
       mag: this.p.mag,
       time: this.time,
       dashPct: 1 - clamp(this.p.dashCd / 1.05, 0, 1),
-      powerName: this.p.tripleT > 0 ? "TRIPLE STREAM" : this.p.rapidT > 0 ? "OVERCLOCK" : "",
-      powerPct: Math.max(this.p.tripleT / 9, this.p.rapidT / 5),
+      powerName: powers[0]?.name ?? "",
+      powerPct: powers[0]?.pct ?? 0,
+      powers,
     });
   }
 
@@ -1724,11 +1828,35 @@ export class PaintballGame {
     p.hitFlash = Math.max(0, p.hitFlash - dt * 3.4);
     p.tripleT = Math.max(0, p.tripleT - dt);
     p.rapidT = Math.max(0, p.rapidT - dt);
+    p.ricochetT = Math.max(0, p.ricochetT - dt);
+    p.rollerT = Math.max(0, p.rollerT - dt);
+    p.shieldT = Math.max(0, p.shieldT - dt);
+    if (p.shieldT <= 0) p.shield = 0;
+    if (p.rollerT > 0 && Math.hypot(p.vx, p.vy) > 60) {
+      p.rollerTick -= dt;
+      if (p.rollerTick <= 0) {
+        p.rollerTick = 0.05;
+        this.splat(p.x - p.vx * 0.03, p.y - p.vy * 0.03, COL.lime, 42, 0.75);
+      }
+    }
   }
 
   private hurtPlayer(amount: number, x: number, y: number, color: string) {
     const p = this.p;
     if (p.invuln > 0 || this.dying > 0 || this.status !== "playing") return;
+    if (p.shield > 0) {
+      p.shield--;
+      p.invuln = 0.55;
+      p.hitFlash = 0.5;
+      if (p.shield <= 0) p.shieldT = 0;
+      this.ring(p.x, p.y, "#7ef4ff", 64, 0.3);
+      this.spray(p.x, p.y, "#7ef4ff", 12, 220);
+      this.popText(p.x, p.y - 28, p.shield > 0 ? "BOUCLIER" : "BOUCLIER BRISÉ", "#7ef4ff", 18);
+      this.addTrauma(0.25);
+      this.sfx.hit();
+      this.buzz(12);
+      return;
+    }
     p.hp -= amount;
     p.invuln = 1.15;
     p.hitFlash = 1;
@@ -1879,6 +2007,30 @@ export class PaintballGame {
     }
   }
 
+  private explodePaint(x: number, y: number, color: string) {
+    const R = 95;
+    this.splat(x, y, color, 150, 0.95);
+    this.splat(x + rnd(-30, 30), y + rnd(-30, 30), COL.rusher, 80, 0.8);
+    this.spray(x, y, color, 34, 380);
+    this.ring(x, y, COL.rusher, 130, 0.4);
+    this.addTrauma(0.5);
+    this.hitstop = Math.max(this.hitstop, 0.04);
+    this.flash(COL.rusher, 0.18);
+    this.sfx.splat();
+    for (let j = this.enemies.length - 1; j >= 0; j--) {
+      const e = this.enemies[j];
+      const d = Math.hypot(e.x - x, e.y - y);
+      if (d > R + e.r) continue;
+      e.hp -= 60;
+      e.flash = 1;
+      const a = Math.atan2(e.y - y, e.x - x);
+      e.vx += Math.cos(a) * 220;
+      e.vy += Math.sin(a) * 220;
+      this.splat(e.x, e.y, color, 40, 0.8);
+      if (e.hp <= 0) this.killEnemy(e, j, color);
+    }
+  }
+
   private updateBullets(dt: number) {
     for (let i = this.bullets.length - 1; i >= 0; i--) {
       const b = this.bullets[i];
@@ -1889,15 +2041,40 @@ export class PaintballGame {
         b.x += (b.vx * dt) / steps;
         b.y += (b.vy * dt) / steps;
         if (b.x < 4 || b.y < 4 || b.x > this.W - 4 || b.y > this.H - 4) {
+          if (b.explosive) {
+            this.explodePaint(clamp(b.x, 8, this.W - 8), clamp(b.y, 8, this.H - 8), b.color);
+            b.explosive = false;
+          }
           gone = true;
           break;
         }
         for (const bl of this.bunkers) {
-          if (this.hitsRect(b.x, b.y, bl)) {
+          if (!this.hitsRect(b.x, b.y, bl)) continue;
+          if (b.explosive) {
+            this.explodePaint(b.x, b.y, b.color);
+            b.explosive = false;
+            gone = true;
+          } else if ((b.bounces ?? 0) > 0) {
+            b.bounces = (b.bounces ?? 0) - 1;
+            const dx = b.x - bl.x;
+            const dy = b.y - bl.y;
+            const px = bl.w / 2 + b.r - Math.abs(dx);
+            const py = bl.h / 2 + b.r - Math.abs(dy);
+            if (px < py) {
+              const sign = dx >= 0 ? 1 : -1;
+              b.x = bl.x + sign * (bl.w / 2 + b.r + 1);
+              b.vx = Math.abs(b.vx) * sign;
+            } else {
+              const sign = dy >= 0 ? 1 : -1;
+              b.y = bl.y + sign * (bl.h / 2 + b.r + 1);
+              b.vy = Math.abs(b.vy) * sign;
+            }
+            this.spray(b.x, b.y, b.color, 4, 120);
+          } else {
             gone = true;
             this.spray(b.x, b.y, b.color, 5, 130, 1.4, Math.atan2(-b.vy, -b.vx));
-            break;
           }
+          break;
         }
         if (gone) break;
         if (b.foe) {
@@ -1912,7 +2089,12 @@ export class PaintballGame {
           for (let j = this.enemies.length - 1; j >= 0; j--) {
             const e = this.enemies[j];
             if (Math.hypot(b.x - e.x, b.y - e.y) < e.r + b.r) {
-              this.damageEnemy(e, j, b.dmg, b.x, b.y, b.color);
+              if (b.explosive) {
+                this.explodePaint(b.x, b.y, b.color);
+                b.explosive = false;
+              } else {
+                this.damageEnemy(e, j, b.dmg, b.x, b.y, b.color);
+              }
               gone = true;
               break;
             }
@@ -1920,8 +2102,11 @@ export class PaintballGame {
         }
       }
       if (gone || b.life <= 0) {
-        if (!gone) this.splat(b.x, b.y, b.color, b.foe ? 26 : 34, 0.8);
-        else this.splat(b.x, b.y, b.color, 30, 0.75);
+        if (b.explosive) {
+          this.explodePaint(b.x, b.y, b.color);
+          b.explosive = false;
+        }
+        this.splat(b.x, b.y, b.color, b.foe ? 26 : 34, 0.8);
         this.spray(b.x, b.y, b.color, 3, 90, 1.2, Math.atan2(-b.vy, -b.vx));
         this.bullets.splice(i, 1);
         if (this.bullets.length > 260) this.bullets.shift();
@@ -1991,9 +2176,9 @@ export class PaintballGame {
     }
     // drops
     const roll = Math.random();
-    const chance = e.type === "boss" ? 1 : 0.24;
+    const chance = e.type === "boss" ? 1 : 0.28;
     if (roll < chance) {
-      const kinds: (0 | 1 | 2)[] = [0, 1, 2, 0, 2];
+      const kinds = DROP_TABLE;
       const kind = e.type === "boss" ? 1 : kinds[(Math.random() * kinds.length) | 0];
       this.pickups.push({ x: e.x, y: e.y, vx: rnd(-40, 40), vy: rnd(-40, 40), t: 13, kind });
     }
@@ -2020,22 +2205,31 @@ export class PaintballGame {
       }
       if (Math.hypot(q.x - this.p.x, q.y - this.p.y) < this.p.r + 18) {
         this.pickups.splice(i, 1);
+        const info = BONUS[q.kind];
         this.sfx.pickup();
-        this.ring(q.x, q.y, q.kind === 1 ? "#b9ff33" : q.kind === 0 ? COL.player : COL.boss, 54, 0.3);
+        this.ring(q.x, q.y, info.color, 54, 0.3);
         if (q.kind === 1) {
           this.p.hp = Math.min(this.p.maxHp, this.p.hp + 2);
-          this.popText(q.x, q.y - 10, "+PAINT", "#b9ff33", 20);
         } else if (q.kind === 0) {
           this.p.ammo = this.p.mag;
           this.p.reload = 0;
           this.p.rapidT = 5;
-          this.popText(q.x, q.y - 10, "OVERCLOCK", COL.player, 20);
-        } else {
+        } else if (q.kind === 2) {
           this.p.tripleT = 9;
-          this.popText(q.x, q.y - 10, "TRIPLE STREAM", COL.boss, 20);
+        } else if (q.kind === 3) {
+          this.p.shield = 2;
+          this.p.shieldT = 10;
+        } else if (q.kind === 4) {
+          this.p.ricochetT = 8;
+        } else if (q.kind === 5) {
+          this.p.explosive = Math.min(2, this.p.explosive + 1);
+        } else if (q.kind === 6) {
+          this.p.rollerT = 6;
         }
+        this.popText(q.x, q.y - 10, info.short, info.color, 20);
         this.score += 60;
         this.flash("#ffffff", 0.14);
+        this.buzz(10);
       }
     }
   }
@@ -2242,12 +2436,13 @@ export class PaintballGame {
   }
 
   private drawPickup(ctx: CanvasRenderingContext2D, q: Pickup) {
-    const col = q.kind === 1 ? "#b9ff33" : q.kind === 0 ? COL.player : COL.boss;
+    const info = BONUS[q.kind];
+    const col = info.color;
     const bob = Math.sin(this.time * 5 + q.x) * 3;
     const glow = this.glows.get(col);
     ctx.save();
     ctx.translate(q.x, q.y + bob);
-    if (glow && q.t > 2.5) {
+    if (glow) {
       ctx.globalAlpha = 0.5;
       ctx.drawImage(glow, -34, -34, 68, 68);
       ctx.globalAlpha = 1;
@@ -2255,16 +2450,47 @@ export class PaintballGame {
     if (q.t < 3) ctx.globalAlpha = 0.4 + 0.6 * Math.abs(Math.sin(q.t * 9));
     ctx.rotate(Math.sin(this.time * 3 + q.y) * 0.12);
     ctx.fillStyle = "#0b1210";
-    this.rr(ctx, -13, -11, 26, 22, 5);
+    this.rr(ctx, -14, -12, 28, 24, 5);
     ctx.fill();
     ctx.fillStyle = col;
-    this.rr(ctx, -11, -9, 22, 18, 4);
+    this.rr(ctx, -12, -10, 24, 20, 4);
     ctx.fill();
+    ctx.strokeStyle = "#0b1210";
     ctx.fillStyle = "#0b1210";
-    ctx.font = "700 14px Barlow, sans-serif";
+    ctx.lineWidth = 2;
+    ctx.lineCap = "round";
+    if (q.kind === 0) {
+      ctx.font = "800 13px Barlow, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(">>", 0, 1);
+    } else if (q.kind === 1) {
+      ctx.beginPath(); ctx.moveTo(-5, 0); ctx.lineTo(5, 0); ctx.moveTo(0, -5); ctx.lineTo(0, 5); ctx.stroke();
+    } else if (q.kind === 2) {
+      for (let i = -1; i <= 1; i++) { ctx.beginPath(); ctx.arc(i * 5, 0, 2.2, 0, TAU); ctx.fill(); }
+    } else if (q.kind === 3) {
+      ctx.beginPath();
+      ctx.moveTo(0, -6); ctx.lineTo(6, -3); ctx.lineTo(6, 2); ctx.quadraticCurveTo(6, 6, 0, 8); ctx.quadraticCurveTo(-6, 6, -6, 2); ctx.lineTo(-6, -3); ctx.closePath();
+      ctx.stroke();
+    } else if (q.kind === 4) {
+      ctx.beginPath(); ctx.moveTo(-6, 5); ctx.lineTo(0, -4); ctx.lineTo(6, 5); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(3, -4); ctx.lineTo(6, -4); ctx.lineTo(6, -1); ctx.stroke();
+    } else if (q.kind === 5) {
+      ctx.beginPath(); ctx.arc(0, 2, 5, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(2, -3); ctx.quadraticCurveTo(5, -7, 7, -5); ctx.stroke();
+    } else {
+      ctx.fillRect(-7, -5, 10, 6);
+      ctx.beginPath(); ctx.moveTo(3, -2); ctx.lineTo(7, -2); ctx.lineTo(7, 5); ctx.stroke();
+    }
+    ctx.rotate(-Math.sin(this.time * 3 + q.y) * 0.12);
+    ctx.font = "800 9px 'Barlow Semi Condensed', Barlow, sans-serif";
     ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(q.kind === 1 ? "+" : q.kind === 0 ? ">>" : "3x", 0, 1);
+    ctx.textBaseline = "top";
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = "rgba(5,16,13,0.9)";
+    ctx.strokeText(info.short, 0, 15);
+    ctx.fillStyle = col;
+    ctx.fillText(info.short, 0, 15);
     ctx.restore();
     ctx.globalAlpha = 1;
   }
@@ -2326,12 +2552,27 @@ export class PaintballGame {
       ctx.drawImage(gl, -40, -40, 80, 80);
       ctx.globalAlpha = blink ? 0.45 : 1;
     }
+    if (p.shield > 0) {
+      ctx.save();
+      ctx.globalAlpha = 0.75 + 0.2 * Math.sin(this.time * 8);
+      ctx.strokeStyle = "#7ef4ff";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, p.r + 10, 0, TAU);
+      ctx.stroke();
+      ctx.globalAlpha = 0.25;
+      ctx.fillStyle = "#7ef4ff";
+      ctx.beginPath();
+      ctx.arc(0, 0, p.r + 10, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+    }
     ctx.rotate(p.angle);
     // marker barrel
     ctx.fillStyle = "#132019";
     this.rr(ctx, 6, -5, 26, 10, 4);
     ctx.fill();
-    ctx.fillStyle = p.reload > 0 ? "#6f8b7f" : COL.player;
+    ctx.fillStyle = p.reload > 0 ? "#6f8b7f" : p.explosive > 0 ? COL.rusher : COL.player;
     this.rr(ctx, 24, -4, 8, 8, 3);
     ctx.fill();
     // body

@@ -26,7 +26,29 @@ import {
   VolumeX,
   Wifi,
   WifiOff,
+  CornerUpRight,
+  Bomb,
+  PaintRoller,
+  Zap,
+  Crosshair,
 } from "lucide-react";
+
+const POWER_ICONS: Record<string, typeof Shield> = {
+  rapid: Zap,
+  triple: Crosshair,
+  shield: Shield,
+  ricochet: CornerUpRight,
+  explosive: Bomb,
+  roller: PaintRoller,
+};
+const POWER_SHORT: Record<string, string> = {
+  rapid: "OVR",
+  triple: "TRI",
+  shield: "BOU",
+  ricochet: "RIC",
+  explosive: "EXP",
+  roller: "ROU",
+};
 import type { MpHud, MpHudPlayer, MpResult } from "@/game/multiplayer";
 import type { MpMode } from "@/game/mpSim";
 import { Splat } from "./Screens";
@@ -91,7 +113,32 @@ function ModeCard({
   );
 }
 
-function PlayerCard({ p, versus }: { p: MpHudPlayer; versus: boolean }) {
+function PlayerCard({ p, versus, compact = false }: { p: MpHudPlayer; versus: boolean; compact?: boolean }) {
+  if (compact) {
+    return (
+      <div className="panel flex min-w-0 items-center gap-1.5 px-2 py-1" style={{ borderColor: p.isMe ? p.color : undefined }}>
+        <span className="h-2.5 w-2.5 shrink-0 skew-x-[-12deg]" style={{ background: p.color }} />
+        <span className="truncate font-display text-[10px] text-chalk">{p.name}</span>
+        <span className="flex shrink-0 gap-[2px]">
+          {Array.from({ length: p.maxHp }).map((_, i) => (
+            <span key={i} className="h-2.5 w-1 skew-x-[-12deg]" style={{ background: i < p.hp ? p.color : "#16231e" }} />
+          ))}
+        </span>
+        <span className="ml-auto font-num text-[11px] font-extrabold text-chalk">{(versus ? p.finalScore : p.score).toLocaleString()}</span>
+        {p.down && <span className="font-cond text-[9px] font-extrabold tracking-widest text-magenta-hot">À TERRE</span>}
+        {!p.connected && <WifiOff className="h-3 w-3 shrink-0 text-magenta-hot" />}
+        {p.powers.slice(0, 2).map((pw) => {
+          const Icon = POWER_ICONS[pw.id] ?? Zap;
+          return (
+            <span key={pw.id} className="flex shrink-0 items-center gap-[2px]" style={{ color: pw.color }} title={pw.name}>
+              <Icon className="h-3 w-3" />
+              <span className="font-cond text-[8px] font-extrabold tracking-wider">{POWER_SHORT[pw.id] ?? pw.name.slice(0, 3)}{pw.charges ? `×${pw.charges}` : ""}</span>
+            </span>
+          );
+        })}
+      </div>
+    );
+  }
   return (
     <div className={`panel min-w-0 px-3 py-2 ${p.isMe ? "border-cyan-hot/60" : ""}`} style={{ borderColor: p.isMe ? p.color : undefined }}>
       <div className="flex items-center gap-2">
@@ -111,6 +158,19 @@ function PlayerCard({ p, versus }: { p: MpHudPlayer; versus: boolean }) {
         <span className="font-num text-chalk">{(versus ? p.finalScore : p.score).toLocaleString()}</span>
       </div>
       {p.down && <div className="mt-1 font-cond text-[10px] font-extrabold tracking-[0.18em] text-magenta-hot">{p.revive > 0 ? "RÉANIMATION…" : "À TERRE"}</div>}
+      {p.powers.length > 0 && (
+        <div className="mt-1.5 flex flex-wrap gap-1">
+          {p.powers.slice(0, 6).map((pw) => {
+            const Icon = POWER_ICONS[pw.id] ?? Zap;
+            return (
+              <span key={pw.id} className="flex items-center gap-1 border px-1 py-[1px]" style={{ borderColor: pw.color + "88", color: pw.color }} title={pw.name}>
+                <Icon className="h-3 w-3" />
+                <span className="font-cond text-[9px] font-extrabold tracking-widest">{pw.name}{pw.charges ? ` ×${pw.charges}` : ""}</span>
+              </span>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -259,15 +319,15 @@ export default function Multiplayer(props: Props) {
                 ? "pad-hud-l pad-hud-r absolute inset-x-0 flex items-start justify-between gap-2"
                 : "pad-hud-b pad-hud-l pad-hud-r absolute inset-x-0 bottom-0 flex items-end justify-between gap-2"
             }
-            style={isTouch ? { top: "calc(92px + var(--sa-t))" } : undefined}
+            style={isTouch ? { top: "calc(72px + var(--sa-t))" } : undefined}
           >
-            {hud.players[0] && <div className="w-[min(44vw,220px)]"><PlayerCard p={hud.players[0]} versus={versus} /></div>}
+            {hud.players[0] && <div className="w-[min(44vw,220px)]"><PlayerCard p={hud.players[0]} versus={versus} compact={isTouch} /></div>}
             {!isTouch && (
               <div className="hidden items-center gap-2 font-cond text-[10px] font-extrabold tracking-[0.18em] text-moss md:flex">
                 <Keyboard className="h-3.5 w-3.5" /> P1 WASD/SOURIS · P2 FLÈCHES/IJKL · MANETTES OK
               </div>
             )}
-            {hud.players[1] && <div className="w-[min(44vw,220px)]"><PlayerCard p={hud.players[1]} versus={versus} /></div>}
+            {hud.players[1] && <div className="w-[min(44vw,220px)]"><PlayerCard p={hud.players[1]} versus={versus} compact={isTouch} /></div>}
           </div>
         </div>
       )}
@@ -361,6 +421,7 @@ export default function Multiplayer(props: Props) {
                 <ul className="mt-2 space-y-1.5 font-cond text-[12px] font-bold tracking-wide text-moss">
                   <li className="flex gap-2"><PaintBucket className="h-4 w-4 shrink-0 text-cyan-hot" /> Chaque bille manquée peint le court. En versus, repeindre une case la vole.</li>
                   <li className="flex gap-2"><Users className="h-4 w-4 shrink-0 text-lime-hot" /> En coop, reste près d’un coéquipier à terre 1,5 s pour le relever.</li>
+                  <li className="flex gap-2"><PaintBucket className="h-4 w-4 shrink-0 text-lime-hot" /> Bonus : bouclier, ricochet, bille explosive, rouleau de peinture, overclock, triple jet.</li>
                   <li className="flex gap-2"><Trophy className="h-4 w-4 shrink-0 text-gold" /> Le serveur valide tirs, dégâts et scores : pas de triche par le navigateur.</li>
                   <li className="flex gap-2"><Smartphone className="h-4 w-4 shrink-0 text-magenta-hot" /> En ligne mobile : un appareil par joueur, plein écran conseillé.</li>
                 </ul>

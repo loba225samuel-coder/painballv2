@@ -119,6 +119,8 @@ Le jeu détecte `(pointer: coarse)` et bascule en **schéma pouces** : deux pads
 
 Adaptations mobiles :
 
+- **Plein écran réel** : le canvas occupe tout le viewport, sans bandes noires. En multijoueur, une caméra suit le joueur (ou le milieu des deux joueurs en local), avec mini-carte et flèches de hors-champ.
+
 - **Plein écran** demandé au premier `JOUER` (là où l'API existe), puis bouton dans le HUD et la pause. Sinon, « Ajouter à l'écran d'accueil » + `manifest.webmanifest` : lancement en `fullscreen`, `orientation: landscape`.
 - **`viewport-fit=cover` + `env(safe-area-inset-*)`** : HUD, pads et bouton DASH évitent l'encoche ; les limites du terrain s'ajustent (max 20 px CSS par bord).
 - **Paysage conseillé** : un encart tourné apparaît en portrait au premier lancement (dismissible, mémorisé). En portrait le moteur zoome aussi (court ≈ 520×1125 au lieu de 640×1385) pour garder le combat dense, et le nombre d'ennemis simultanis est plafonné à 9.
@@ -127,6 +129,22 @@ Adaptations mobiles :
 - **Budget FX** : particules plafonnées à 430 (760 sur desktop), pas de scanlines, DPR bridé sur grands écrans — 60 fps visé sur téléphone milieu de gamme.
 - **Rotation = pause** automatique, pour ne pas mourir pendant le reflow.
 - **Wake lock** : l'écran ne s'éteint pas pendant une partie (re-demandé au retour d'onglet).
+
+## Bonus ramassables
+
+Les capsules apparaissent après les éliminations, avec une table de drop partagée entre solo et multijoueur.
+
+| Bonus | Effet | Durée / charges |
+| --- | --- | --- |
+| **Soin / Peinture** | Rend 2 points de vie. | instantané |
+| **Overclock** | Recharge complète + tir rapide. | 5 s |
+| **Triple jet** | Trois projectiles par tir. | 9 s |
+| **Bouclier de peinture** | Absorbe 2 impacts, bulle visible autour du joueur. | 10 s / 2 charges |
+| **Ricochet** | Les projectiles rebondissent une fois sur les bunkers. | 8 s |
+| **Bille explosive** | Le prochain tir explose en zone, endommage les groupes et peint largement. | 1 charge, max 2 |
+| **Rouleau de peinture** | Le joueur peint le sol en se déplaçant. | 6 s |
+
+Les bonus actifs sont affichés dans le HUD avec icône, nom, durée restante et charges. En multijoueur, ils apparaissent aussi sur les cartes joueurs. Les effets sont sauvegardés avec la partie en cours.
 
 ## Multijoueur progressif
 
