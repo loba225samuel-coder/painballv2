@@ -6,19 +6,36 @@ Arène de paintball vue de dessus, 100 % canvas + React. Un build, un seul fichi
 
 ---
 
-## Déployer sur Netlify
+## Mettre en ligne
 
-Le projet contient déjà [`netlify.toml`](./netlify.toml) — build `npm run build`, publish `dist`, Node 22, redirect SPA, en-têtes de cache et de sécurité. Netlify le lit automatiquement : rien à configurer dans l'interface.
+Deux chemins, selon que tu veux un site qui suit Git ou juste une URL tout de suite.
+
+### ⏱ Le plus rapide — zip + API Netlify (2 min, sans Git)
+
+```bash
+npm run build
+```
+
+Rends-toi sur **<https://app.netlify.com/drop>** et glisse le dossier **`dist/`** dans la zone prévue.
+L'URL `https://<hasard>.netlify.app` s'affiche tout de suite ; *Site settings → Change site name* pour un nom propre.
+
+Équivalent en ligne de commande (aucune installation, `curl` + `zip` seulement) :
+
+```bash
+NETLIFY_AUTH_TOKEN=xxx ./scripts/deploy.sh
+# puis, une fois le site créé :
+NETLIFY_AUTH_TOKEN=xxx NETLIFY_SITE_ID=yyy ./scripts/deploy.sh
+```
+
+Le token se crée sur *app.netlify.com → User actions → Personal access tokens*. Le script build, zipe `dist/`, pousse sur l'API et renvoie l'URL.
 
 ### Méthode 1 — import depuis Git (recommandé)
 
-Un dépôt propre se pousse ainsi :
+Le dépôt est **déjà initialisé et committé** ici (`git log` le confirme) : il ne manque que le remote.
 
 ```bash
-git init -b main
-git add .
-git commit -m "PAINTBALL 2D — premier jet"
-git remote add origin git@github.com:<moi>/paintball-2d.git
+# sur GitHub : « New repository », aucun fichier, ni README ni .gitignore
+git remote add origin git@github.com:<ton-compte>/paintball-2d.git
 git push -u origin main
 ```
 
@@ -32,14 +49,14 @@ Ensuite, sur Netlify :
 
 Chaque push sur la branche par défaut relance un build : la prod suit Git toute seule.
 
-### Méthode 2 — glisser-déposer (sans Git)
+### Méthode 2 — glisser-déposer détaillé
 
 ```bash
 npm install
 npm run build          # génère dist/index.html, autonome (JS + CSS inlinés)
 ```
 
-Déposez le dossier **`dist/`** sur <https://app.netlify.com/drop>. Un seul fichier : la mise en ligne prend deux secondes. (Le `.gitignore` exclut `dist/`, c'est normal : il est régénéré au build.)
+L'alternative au bouton : `./scripts/deploy.sh` (voir plus haut).
 
 ### Méthode 3 — CLI
 
@@ -51,6 +68,32 @@ netlify deploy                  # préversion, dans .netlify/ (ignoré par Git)
 netlify deploy --prod
 netlify dev                     # dév local avec la config du netlify.toml
 ```
+
+---
+
+## Publier à chaque push (optionnel, mais confortable)
+
+Le dépôt embarque `.github/workflows/netlify.yml` : build + types + déploiement automatiques.
+
+1. Pousse le projet sur GitHub (voir Méthode 1).
+2. Crée le site sur Netlify une première fois (glisser-déposer suffit), puis note :
+   - **Site ID** → *Site configuration → Identification*
+   - **Access token** → *User applications → Personal access tokens*
+3. Sur GitHub : *Settings → Secrets and variables → Actions* → ajoute `NETLIFY_AUTH_TOKEN` et `NETLIFY_SITE_ID`.
+4. `git push` → le site se met à jour, et chaque PR reçoit un aperçu jetable en commentaire.
+
+Le workflow dépose aussi `dist/` en **artefact** (onglet Actions) : utile pour archiver ou redéployer à la main.
+
+## Autres hébergeurs statiques
+
+Le build ne produit qu'un `index.html` autonome : n'importe quel hébergeur statique convient.
+
+| Hôte | Ce qu'il faut faire | Remarque |
+| --- | --- | --- |
+| **Cloudflare Pages** | Framework « Vite », build `npm run build`, dossier `dist` | Équivalent le plus proche de Netlify |
+| **Vercel** | Détection Vite automatique | Rien à régler |
+| **GitHub Pages** | Publier `dist/` sur la branche `gh-pages` | Sous-domaine `/<repo>/` : le manifeste et l'icône (`/manifest.webmanifest`, `/icons/…`) sont pointés en racine, donc l'installation « écran d'accueil » fonctionne moins bien — le jeu, lui, tourne |
+| **N'importe quel serveur / S3 / OVH** | Copier le contenu de `dist/` à la racine | Aucun serveur applicatif nécessaire |
 
 ---
 
