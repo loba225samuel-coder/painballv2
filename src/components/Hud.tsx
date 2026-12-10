@@ -1,6 +1,5 @@
 import type { HudState } from "@/game/engine";
 import {
-  Flame,
   Timer,
   Users,
   VolumeX,
@@ -13,7 +12,22 @@ import {
   Save,
   Check,
   Loader2,
+  Shield,
+  CornerUpRight,
+  Bomb,
+  PaintRoller,
+  Zap,
+  Crosshair,
 } from "lucide-react";
+
+const POWER_ICONS: Record<string, typeof Shield> = {
+  rapid: Zap,
+  triple: Crosshair,
+  shield: Shield,
+  ricochet: CornerUpRight,
+  explosive: Bomb,
+  roller: PaintRoller,
+};
 
 interface Props {
   hud: HudState;
@@ -115,18 +129,21 @@ export default function Hud({
                 </span>
               </div>
             )}
-            {hud.powerName && (
-              <div className="panel anim-pop flex items-center gap-1 border-gold/70 px-2 py-0.5">
-                <Flame className="h-3.5 w-3.5 text-gold" />
-                <span className="font-cond text-[11px] font-extrabold tracking-widest text-gold">{hud.powerName}</span>
-                <span className="relative block h-1 w-8 overflow-hidden rounded-full bg-court-600">
-                  <span
-                    className="absolute inset-y-0 left-0 bg-gold transition-[width] duration-75"
-                    style={{ width: `${hud.powerPct * 100}%` }}
-                  />
-                </span>
-              </div>
-            )}
+            {hud.powers.slice(0, 6).map((pw) => {
+              const Icon = POWER_ICONS[pw.id] ?? Zap;
+              return (
+                <div key={pw.id} className="panel anim-pop flex items-center gap-1 px-2 py-0.5" style={{ borderColor: pw.color + "99" }} title={pw.name}>
+                  <Icon className="h-3.5 w-3.5" style={{ color: pw.color }} />
+                  <span className="font-cond text-[10px] font-extrabold tracking-widest" style={{ color: pw.color }}>
+                    {pw.name}
+                    {pw.charges ? ` ×${pw.charges}` : ""}
+                  </span>
+                  <span className="relative block h-1 w-7 overflow-hidden rounded-full bg-court-600">
+                    <span className="absolute inset-y-0 left-0 transition-[width] duration-75" style={{ width: `${Math.max(0, Math.min(1, pw.pct)) * 100}%`, background: pw.color }} />
+                  </span>
+                </div>
+              );
+            })}
           </div>
         </div>
 

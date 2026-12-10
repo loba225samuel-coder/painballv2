@@ -85,6 +85,23 @@ export function comboMult(streak: number) {
   return m;
 }
 
+/* ---------------- Bonus ramassables ---------------- */
+
+export type BonusKind = 0 | 1 | 2 | 3 | 4 | 5 | 6;
+
+export const BONUS: Record<BonusKind, { id: string; name: string; short: string; color: string; duration: number }> = {
+  0: { id: "rapid", name: "OVERCLOCK", short: "OVERCLOCK", color: COL.player, duration: 5 },
+  1: { id: "med", name: "PEINTURE", short: "SOIN", color: COL.lime, duration: 0 },
+  2: { id: "triple", name: "TRIPLE JET", short: "TRIPLE", color: COL.boss, duration: 9 },
+  3: { id: "shield", name: "BOUCLIER DE PEINTURE", short: "BOUCLIER", color: "#7ef4ff", duration: 10 },
+  4: { id: "ricochet", name: "RICOCHET", short: "RICOCHET", color: COL.sniper, duration: 8 },
+  5: { id: "explosive", name: "BILLE EXPLOSIVE", short: "EXPLOSIF", color: COL.rusher, duration: 0 },
+  6: { id: "roller", name: "ROULEAU DE PEINTURE", short: "ROULEAU", color: COL.lime, duration: 6 },
+};
+
+/** Table de drop : les nouveaux bonus sont présents, sans écraser les anciens. */
+export const DROP_TABLE: BonusKind[] = [0, 1, 2, 3, 4, 5, 6, 0, 1, 4, 6, 3];
+
 export function sanitizeName(name: unknown, fallback = "JOUEUR") {
   const s = String(name ?? "")
     .replace(/[^\p{L}\p{N} _-]/gu, "")

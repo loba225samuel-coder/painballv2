@@ -1,7 +1,8 @@
 /* Simulation multijoueur pure : aucune dépendance DOM.
  * Utilisée telle quelle par le duo local ET par le serveur autoritaire. */
 
-import { COL, ENEMY_DEF, PLAYER, TAU, WORLD, clamp, comboMult, makeBunkers, sanitizeName } from "./rules";
+import { BONUS, COL, DROP_TABLE, ENEMY_DEF, PLAYER, TAU, WORLD, clamp, comboMult, makeBunkers, sanitizeName } from "./rules";
+import type { BonusKind } from "./rules";
 import type { Bunker, EType } from "./rules";
 
 export type MpMode = "coop" | "versus";
@@ -45,6 +46,12 @@ export interface MpPlayer {
   invuln: number;
   tripleT: number;
   rapidT: number;
+  shield: number;
+  shieldT: number;
+  ricochetT: number;
+  explosive: number;
+  rollerT: number;
+  rollerTick: number;
   down: boolean;
   downT: number;
   revive: number;
@@ -92,13 +99,15 @@ export interface MpBullet {
   color: string;
   foe: boolean;
   owner: string | null;
+  bounces?: number;
+  explosive?: boolean;
 }
 
 export interface MpPickup {
   id: number;
   x: number;
   y: number;
-  kind: 0 | 1 | 2;
+  kind: BonusKind;
   t: number;
 }
 
@@ -112,6 +121,8 @@ export type MpEvent =
   | { id: number; t: "revive"; x: number; y: number; color: string; owner: string }
   | { id: number; t: "dash"; x: number; y: number; color: string }
   | { id: number; t: "pickup"; x: number; y: number; color: string; text: string }
+  | { id: number; t: "shield"; x: number; y: number; color: string; owner: string }
+  | { id: number; t: "explode"; x: number; y: number; color: string }
   | { id: number; t: "wave"; text: string; sub: string; color: string }
   | { id: number; t: "end"; text: string; sub: string; color: string };
 
@@ -243,6 +254,12 @@ export function addPlayer(s: SimState, id: string, name: string, token?: string)
     invuln: 0,
     tripleT: 0,
     rapidT: 0,
+    shield: 0,
+    shieldT: 0,
+    ricochetT: 0,
+    explosive: 0,
+    rollerT: 0,
+    rollerTick: 0,
     down: false,
     downT: 0,
     revive: 0,
@@ -310,6 +327,7 @@ export function startMatch(s: SimState) {
     p.hp = p.maxHp;
     p.ammo = p.mag;
     p.reload = p.fireT = p.dashT = p.dashCd = p.invuln = p.tripleT = p.rapidT = 0;
+    p.shield = p.shieldT = p.ricochetT = p.explosive = p.rollerT = p.rollerTick = 0;
     p.down = false;
     p.downT = 0;
     p.revive = 0;
@@ -434,6 +452,7 @@ function fire(s: SimState, p: MpPlayer) {
   p.ammo--;
   p.fireT = p.rapidT > 0 ? PLAYER.rapidFire : PLAYER.fire;
   const n = p.tripleT > 0 ? 3 : 1;
+  const explosiveShot = p.explosive > 0;
   for (let i = 0; i < n; i++) {
     const a = p.angle + (n === 1 ? 0 : (i - 1) * 0.13) + rr(s, -0.03, 0.03);
     s.bullets.push({
@@ -442,15 +461,18 @@ function fire(s: SimState, p: MpPlayer) {
       y: p.y + Math.sin(a) * 20,
       vx: Math.cos(a) * PLAYER.bulletSpeed + p.vx * 0.22,
       vy: Math.sin(a) * PLAYER.bulletSpeed + p.vy * 0.22,
-      r: 5,
+      r: explosiveShot && i === 0 ? 7 : 5,
       dmg: s.mode === "versus" ? 1 : PLAYER.bulletDmg,
       life: 1.25,
-      color: p.color,
+      color: explosiveShot && i === 0 ? COL.rusher : p.color,
       foe: false,
       owner: p.id,
+      bounces: p.ricochetT > 0 ? 1 : 0,
+      explosive: explosiveShot && i === 0,
     });
   }
   p.shots += n;
+  if (explosiveShot) p.explosive = Math.max(0, p.explosive - 1);
   p.vx -= Math.cos(p.angle) * 42;
   p.vy -= Math.sin(p.angle) * 42;
   ev(s, { t: "shot", x: p.x, y: p.y, angle: p.angle, color: p.color, owner: p.id });
@@ -459,6 +481,13 @@ function fire(s: SimState, p: MpPlayer) {
 
 function hurt(s: SimState, p: MpPlayer, dmg: number, x: number, y: number, color: string, attacker?: MpPlayer) {
   if (p.invuln > 0 || p.down) return;
+  if (p.shield > 0) {
+    p.shield--;
+    p.invuln = 0.55;
+    if (p.shield <= 0) p.shieldT = 0;
+    ev(s, { t: "shield", x: p.x, y: p.y, color: "#7ef4ff", owner: p.id });
+    return;
+  }
   p.hp -= dmg;
   p.invuln = 1.15;
   const a = Math.atan2(p.y - y, p.x - x);
@@ -486,6 +515,10 @@ function updatePlayers(s: SimState, dt: number) {
     p.invuln = Math.max(0, p.invuln - dt);
     p.tripleT = Math.max(0, p.tripleT - dt);
     p.rapidT = Math.max(0, p.rapidT - dt);
+    p.ricochetT = Math.max(0, p.ricochetT - dt);
+    p.rollerT = Math.max(0, p.rollerT - dt);
+    p.shieldT = Math.max(0, p.shieldT - dt);
+    if (p.shieldT <= 0) p.shield = 0;
 
     if (p.down) {
       if (s.mode === "versus") {
@@ -527,6 +560,13 @@ function updatePlayers(s: SimState, dt: number) {
     }
     p.fireT -= dt;
     if (input.fire) fire(s, p);
+    if (p.rollerT > 0 && Math.hypot(p.vx, p.vy) > 60) {
+      p.rollerTick -= dt;
+      if (p.rollerTick <= 0) {
+        p.rollerTick = 0.05;
+        paintAt(s, p.x - p.vx * 0.03, p.y - p.vy * 0.03, COL.lime, 42, p.id);
+      }
+    }
   }
 
   // séparation douce entre coéquipiers
@@ -745,9 +785,33 @@ function killEnemy(s: SimState, idx: number, owner: MpPlayer | undefined) {
   if (owner) { owner.kills++; owner.score += gain; }
   paintAt(s, e.x, e.y, ENEMY_DEF[e.type].color, e.type === "boss" ? 190 : 104, owner?.id ?? null);
   ev(s, { t: "kill", x: e.x, y: e.y, color: ENEMY_DEF[e.type].color, amount: gain, text: "+" + gain + (mult > 1 ? " x" + mult : "") });
-  if (rand(s) < (e.type === "boss" ? 1 : 0.24)) {
-    const kinds: (0 | 1 | 2)[] = [0, 1, 2, 0, 2];
+  if (rand(s) < (e.type === "boss" ? 1 : 0.28)) {
+    const kinds = DROP_TABLE;
     s.pickups.push({ id: s.nextId++, x: e.x, y: e.y, kind: e.type === "boss" ? 1 : kinds[Math.floor(rand(s) * kinds.length)], t: 13 });
+  }
+}
+
+function explode(s: SimState, x: number, y: number, color: string, owner?: MpPlayer) {
+  const R = 95;
+  paintAt(s, x, y, color, 150, owner?.id ?? null);
+  ev(s, { t: "explode", x, y, color });
+  if (s.mode === "versus") {
+    for (const p of s.players) {
+      if (p.id === owner?.id || p.down) continue;
+      if (Math.hypot(p.x - x, p.y - y) < R + p.r) hurt(s, p, 1, x, y, color, owner);
+    }
+    return;
+  }
+  for (let j = s.enemies.length - 1; j >= 0; j--) {
+    const e = s.enemies[j];
+    const d = Math.hypot(e.x - x, e.y - y);
+    if (d > R + e.r) continue;
+    e.hp -= 60;
+    e.flash = 1;
+    const a = Math.atan2(e.y - y, e.x - x);
+    e.vx += Math.cos(a) * 220;
+    e.vy += Math.sin(a) * 220;
+    if (e.hp <= 0) killEnemy(s, j, owner);
   }
 }
 
@@ -759,8 +823,39 @@ function updateBullets(s: SimState, dt: number) {
     for (let step = 0; step < 3 && !gone; step++) {
       b.x += (b.vx * dt) / 3;
       b.y += (b.vy * dt) / 3;
-      if (b.x < 4 || b.y < 4 || b.x > WORLD.w - 4 || b.y > WORLD.h - 4) { gone = true; break; }
-      if (inBunker(s, b.x, b.y)) { gone = true; break; }
+      if (b.x < 4 || b.y < 4 || b.x > WORLD.w - 4 || b.y > WORLD.h - 4) {
+        if (b.explosive) { explode(s, clamp(b.x, 8, WORLD.w - 8), clamp(b.y, 8, WORLD.h - 8), b.color, s.players.find((p) => p.id === b.owner)); b.explosive = false; }
+        gone = true;
+        break;
+      }
+      for (const bl of s.bunkers) {
+        if (Math.abs(b.x - bl.x) > bl.w / 2 || Math.abs(b.y - bl.y) > bl.h / 2) continue;
+        if (b.explosive) {
+          explode(s, b.x, b.y, b.color, s.players.find((p) => p.id === b.owner));
+          b.explosive = false;
+          gone = true;
+        } else if ((b.bounces ?? 0) > 0) {
+          b.bounces = (b.bounces ?? 0) - 1;
+          const dx = b.x - bl.x;
+          const dy = b.y - bl.y;
+          const px = bl.w / 2 + b.r - Math.abs(dx);
+          const py = bl.h / 2 + b.r - Math.abs(dy);
+          if (px < py) {
+            const sign = dx >= 0 ? 1 : -1;
+            b.x = bl.x + sign * (bl.w / 2 + b.r + 1);
+            b.vx = Math.abs(b.vx) * sign;
+          } else {
+            const sign = dy >= 0 ? 1 : -1;
+            b.y = bl.y + sign * (bl.h / 2 + b.r + 1);
+            b.vy = Math.abs(b.vy) * sign;
+          }
+        } else {
+          gone = true;
+        }
+        break;
+      }
+      if (gone) break;
+      const owner = s.players.find((p) => p.id === b.owner);
       if (b.foe) {
         for (const p of s.players) {
           if (!p.down && Math.hypot(b.x - p.x, b.y - p.y) < p.r + b.r) {
@@ -769,35 +864,39 @@ function updateBullets(s: SimState, dt: number) {
             break;
           }
         }
-      } else {
-        const owner = s.players.find((p) => p.id === b.owner);
-        if (s.mode === "versus") {
-          for (const p of s.players) {
-            if (p.id !== b.owner && !p.down && Math.hypot(b.x - p.x, b.y - p.y) < p.r + b.r) {
-              if (owner) owner.hits++;
-              hurt(s, p, b.dmg, b.x, b.y, b.color, owner);
-              gone = true;
-              break;
-            }
+      } else if (s.mode === "versus") {
+        for (const p of s.players) {
+          if (p.id !== b.owner && !p.down && Math.hypot(b.x - p.x, b.y - p.y) < p.r + b.r) {
+            if (owner) owner.hits++;
+            if (b.explosive) { explode(s, b.x, b.y, b.color, owner); b.explosive = false; }
+            else hurt(s, p, b.dmg, b.x, b.y, b.color, owner);
+            gone = true;
+            break;
           }
-        } else {
-          for (let j = s.enemies.length - 1; j >= 0; j--) {
-            const e = s.enemies[j];
-            if (Math.hypot(b.x - e.x, b.y - e.y) < e.r + b.r) {
-              if (owner) owner.hits++;
+        }
+      } else {
+        for (let j = s.enemies.length - 1; j >= 0; j--) {
+          const e = s.enemies[j];
+          if (Math.hypot(b.x - e.x, b.y - e.y) < e.r + b.r) {
+            if (owner) owner.hits++;
+            if (b.explosive) {
+              explode(s, b.x, b.y, b.color, owner);
+              b.explosive = false;
+            } else {
               e.hp -= b.dmg;
               e.flash = 1;
               paintAt(s, b.x, b.y, b.color, 34, b.owner);
               ev(s, { t: "hit", x: b.x, y: b.y, color: b.color });
               if (e.hp <= 0) killEnemy(s, j, owner);
-              gone = true;
-              break;
             }
+            gone = true;
+            break;
           }
         }
       }
     }
     if (gone || b.life <= 0) {
+      if (b.explosive) { explode(s, b.x, b.y, b.color, s.players.find((p) => p.id === b.owner)); b.explosive = false; }
       paintAt(s, b.x, b.y, b.color, gone ? 30 : 34, b.owner);
       s.bullets.splice(i, 1);
     }
@@ -815,9 +914,15 @@ function updatePickups(s: SimState, dt: number) {
       s.pickups.splice(i, 1);
       p.score += 60;
       s.teamScore += 60;
-      if (q.kind === 1) { p.hp = Math.min(p.maxHp, p.hp + 2); ev(s, { t: "pickup", x: q.x, y: q.y, color: COL.lime, text: "+PEINTURE" }); }
-      else if (q.kind === 0) { p.ammo = p.mag; p.reload = 0; p.rapidT = 5; ev(s, { t: "pickup", x: q.x, y: q.y, color: COL.player, text: "OVERCLOCK" }); }
-      else { p.tripleT = 9; ev(s, { t: "pickup", x: q.x, y: q.y, color: COL.boss, text: "TRIPLE JET" }); }
+      const info = BONUS[q.kind];
+      if (q.kind === 1) p.hp = Math.min(p.maxHp, p.hp + 2);
+      else if (q.kind === 0) { p.ammo = p.mag; p.reload = 0; p.rapidT = 5; }
+      else if (q.kind === 2) p.tripleT = 9;
+      else if (q.kind === 3) { p.shield = 2; p.shieldT = 10; }
+      else if (q.kind === 4) p.ricochetT = 8;
+      else if (q.kind === 5) p.explosive = Math.min(2, p.explosive + 1);
+      else if (q.kind === 6) p.rollerT = 6;
+      ev(s, { t: "pickup", x: q.x, y: q.y, color: info.color, text: info.short });
       break;
     }
   }
