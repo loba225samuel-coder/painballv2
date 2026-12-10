@@ -1,138 +1,65 @@
 # PAINTBALL 2D — Splat Arena
 
-Arène de paintball vue de dessus, 100 % canvas + React. Un build, un seul fichier HTML autonome, prêt pour Netlify.
+**Un arcade de paintball vue de dessus, nerveux et coloré, jouable au clavier, à la souris, au tactile et à la manette.**  
+Tu tiens un marqueur, tu tiens un court, tu tiens une vague. Chaque bille manquée tache le terrain — et le terrain rapporte des points.
 
-**Technique :** React 19 · Vite 7 · Tailwind 4 (`@theme`) · TypeScript strict · Canvas 2D (court pré-bavé, éclats de peinture en sprites mis en cache) · WebAudio synthétisé (zéro asset son) · `vite-plugin-singlefile`.
-
----
-
-## Mettre en ligne
-
-Deux chemins, selon que tu veux un site qui suit Git ou juste une URL tout de suite.
-
-### ⏱ Le plus rapide — zip + API Netlify (2 min, sans Git)
-
-```bash
-npm run build
-```
-
-Rends-toi sur **<https://app.netlify.com/drop>** et glisse le dossier **`dist/`** dans la zone prévue.
-L'URL `https://<hasard>.netlify.app` s'affiche tout de suite ; *Site settings → Change site name* pour un nom propre.
-
-Équivalent en ligne de commande (aucune installation, `curl` + `zip` seulement) :
-
-```bash
-NETLIFY_AUTH_TOKEN=xxx ./scripts/deploy.sh
-# puis, une fois le site créé :
-NETLIFY_AUTH_TOKEN=xxx NETLIFY_SITE_ID=yyy ./scripts/deploy.sh
-```
-
-Le token se crée sur *app.netlify.com → User actions → Personal access tokens*. Le script build, zipe `dist/`, pousse sur l'API et renvoie l'URL.
-
-### Méthode 1 — import depuis Git (recommandé)
-
-Le dépôt est **déjà initialisé et committé** ici (`git log` le confirme) : il ne manque que le remote.
-
-```bash
-# sur GitHub : « New repository », aucun fichier, ni README ni .gitignore
-git remote add origin git@github.com:<ton-compte>/paintball-2d.git
-git push -u origin main
-```
-
-Ensuite, sur Netlify :
-
-1. **Add new site → Import an existing project** → choisir le dépôt.
-2. Vérifier (ils sont déjà pré-remplis par le `netlify.toml`) :
-   - Build command : `npm run build`
-   - Publish directory : `dist`
-3. **Deploy**, puis *Domain management* pour brancher un nom de domaine.
-
-Chaque push sur la branche par défaut relance un build : la prod suit Git toute seule.
-
-### Méthode 2 — glisser-déposer détaillé
-
-```bash
-npm install
-npm run build          # génère dist/index.html, autonome (JS + CSS inlinés)
-```
-
-L'alternative au bouton : `./scripts/deploy.sh` (voir plus haut).
-
-### Méthode 3 — CLI
-
-```bash
-npm i -g netlify-cli
-netlify login
-netlify link                    # ou : netlify init
-netlify deploy                  # préversion, dans .netlify/ (ignoré par Git)
-netlify deploy --prod
-netlify dev                     # dév local avec la config du netlify.toml
-```
+Dépôt : <https://github.com/loba225samuel-coder/painballv2>
 
 ---
 
-## Publier à chaque push (optionnel, mais confortable)
+## 1. Le projet en bref
 
-Le dépôt embarque `.github/workflows/netlify.yml` : build + types + déploiement automatiques.
+PAINTBALL 2D est un jeu d’arène complet dans le navigateur :
 
-1. Pousse le projet sur GitHub (voir Méthode 1).
-2. Crée le site sur Netlify une première fois (glisser-déposer suffit), puis note :
-   - **Site ID** → *Site configuration → Identification*
-   - **Access token** → *User applications → Personal access tokens*
-3. Sur GitHub : *Settings → Secrets and variables → Actions* → ajoute `NETLIFY_AUTH_TOKEN` et `NETLIFY_SITE_ID`.
-4. `git push` → le site se met à jour, et chaque PR reçoit un aperçu jetable en commentaire.
+- **solo** : survivre à des vagues d’adversaires, enchaîner les splats, peindre le court ;
+- **duo local** : deux joueurs sur le même écran, en coopération ou en duel ;
+- **en ligne** : salons privés, serveur autoritaire, reconnexion ;
+- **progression** : profil, grade, statistiques, historique, classement cloud ;
+- **sauvegarde en cours de partie** : quitter à la vague 5, reprendre plus tard ;
+- **mobile** : plein écran réel, commandes pouce, caméra adaptée, haptique.
 
-Le workflow dépose aussi `dist/` en **artefact** (onglet Actions) : utile pour archiver ou redéployer à la main.
+L’objectif n’est pas seulement de tirer : c’est de **contrôler l’espace**. Les bunkers bloquent les tirs, les ricochets les contournent, les explosions nettoient les groupes, le rouleau transforme les déplacements en territoire.
 
-## Autres hébergeurs statiques
+### Stack
 
-Le build ne produit qu'un `index.html` autonome : n'importe quel hébergeur statique convient.
-
-| Hôte | Ce qu'il faut faire | Remarque |
-| --- | --- | --- |
-| **Cloudflare Pages** | Framework « Vite », build `npm run build`, dossier `dist` | Équivalent le plus proche de Netlify |
-| **Vercel** | Détection Vite automatique | Rien à régler |
-| **GitHub Pages** | Publier `dist/` sur la branche `gh-pages` | Sous-domaine `/<repo>/` : le manifeste et l'icône (`/manifest.webmanifest`, `/icons/…`) sont pointés en racine, donc l'installation « écran d'accueil » fonctionne moins bien — le jeu, lui, tourne |
-| **N'importe quel serveur / S3 / OVH** | Copier le contenu de `dist/` à la racine | Aucun serveur applicatif nécessaire |
-
----
-
-## Notes de déploiement
-
-- **Cache** : `index.html` en `max-age=0, must-revalidate` (un déploiement est visible immédiatement) ; tout ce qui passerait par `/assets/*` est `immutable` un an.
-- **En-têtes** : `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy` (le jeu ne demande ni géoloc, ni caméra, ni micro), `Cross-Origin-Opener-Policy`.
-- **Mobile** : `viewport-fit=cover` + `env(safe-area-inset-*)` — le HUD et le pad DASH évitent l'encoche et la barre d'accueil, et les limites du terrain s'ajustent en conséquence. Favicon et icône tactile en SVG inline (aucun fichier externe, donc aucun 404 possible). « Ajouter à l'écran d'accueil » lance le jeu en plein écran.
-- **Polices** : Bungee + Barlow servies par Google Fonts (`preconnect` inclus pour le LCP). Pour un site 100 % auto-hébergé : `npm i @fontsource/bungee @fontsource/barlow`, remplacer le `<link>` par des `@import` en tête de `src/index.css`, puis `npm run build`.
-- **Scores** : classement stocké dans le `localStorage` du navigateur (top 8 local, clé `pb2d.scores.v1`). Aucun back-end, aucun compte : chaque appareil garde son tableau. Pour un classement mondial, une fonction Netlify + un stockage (Blobs ou Tables) suffit — le moteur expose déjà un `RunResult` complet (score, vague, éclats, tirs, précision, série, couverture, temps) à l'écran de game-over.
-
-## Version mobile
-
-Le jeu détecte `(pointer: coarse)` et bascule en **schéma pouces** : deux pads flottants + un cluster de boutons sous le pouce droit.
-
-| Zone | Action |
+| Couche | Choix |
 | --- | --- |
-| Moitié gauche (glisser) | Se déplacer — le pad apparaît sous le doigt |
-| Moitié droite (glisser) | Viser **et** tirer automatiquement en poussant à fond |
-| Bouton **FEU** (maintenir) | Tir avec auto-visée sur la cible la plus proche ; l'anneau montre le chargeur |
-| Bouton **DASH** | Dash + i-frames, anneau de recharge |
-| Bouton **CHARGE** | Rechargement manuel (auto à 0 bille) |
+| Interface | React 19, TypeScript strict, Tailwind CSS 4 (`@theme`) |
+| Build | Vite 7 + `vite-plugin-singlefile` |
+| Jeu | Canvas 2D, boucle `requestAnimationFrame`, aucune dépendance de moteur de jeu |
+| Audio | WebAudio synthétisé, zéro fichier son |
+| Icônes | Lucide |
+| Typographie | Bungee pour l’affichage, Barlow / Barlow Semi Condensed pour le texte |
+| Multijoueur | Node.js + `ws`, simulation partagée, snapshots |
+| Données | Supabase Auth + Postgres + RLS |
+| Déploiement | Netlify pour le front, Render / Fly / VPS pour le serveur de salons |
 
-Adaptations mobiles :
+---
 
-- **Plein écran réel** : le canvas occupe tout le viewport, sans bandes noires. En multijoueur, une caméra suit le joueur (ou le milieu des deux joueurs en local), avec mini-carte et flèches de hors-champ.
+## 2. Fonctionnalités
 
-- **Plein écran** demandé au premier `JOUER` (là où l'API existe), puis bouton dans le HUD et la pause. Sinon, « Ajouter à l'écran d'accueil » + `manifest.webmanifest` : lancement en `fullscreen`, `orientation: landscape`.
-- **`viewport-fit=cover` + `env(safe-area-inset-*)`** : HUD, pads et bouton DASH évitent l'encoche ; les limites du terrain s'ajustent (max 20 px CSS par bord).
-- **Paysage conseillé** : un encart tourné apparaît en portrait au premier lancement (dismissible, mémorisé). En portrait le moteur zoome aussi (court ≈ 520×1125 au lieu de 640×1385) pour garder le combat dense, et le nombre d'ennemis simultanis est plafonné à 9.
-- **Haptique** : `navigator.vibrate` sur dash (14 ms), éclat encaissé, élimination et mort du boss. Bouton de coupure dans le HUD et la pause (`V` au clavier).
-- **Assistance de visée** au stick droit (aimant à ±0,3 rad) et pied mort de 7 px : un pouce n'est pas une souris.
-- **Budget FX** : particules plafonnées à 430 (760 sur desktop), pas de scanlines, DPR bridé sur grands écrans — 60 fps visé sur téléphone milieu de gamme.
-- **Rotation = pause** automatique, pour ne pas mourir pendant le reflow.
-- **Wake lock** : l'écran ne s'éteint pas pendant une partie (re-demandé au retour d'onglet).
+### 2.1 Solo : vagues, score et peinture
 
-## Bonus ramassables
+Le mode solo est une survie en vagues.
 
-Les capsules apparaissent après les éliminations, avec une table de drop partagée entre solo et multijoueur.
+- **Vagues progressives** : ennemis plus nombreux, plus rapides, plus résistants.
+- **Boss toutes les 5 vagues**, avec salves et pression accrue.
+- **Plusieurs archétypes d’ennemis** :
+  - tireurs classiques qui cherchent la ligne de vue ;
+  - rushers qui foncent au contact ;
+  - snipers qui chargent un tir puissant ;
+  - boss qui alternent tirs et rafales.
+- **Score** : les éliminations rapportent des points.
+- **Combo** : enchaîner les splats augmente le multiplicateur.
+- **Couverture de peinture** : chaque impact tache le sol ; la couverture verse un bonus en fin de vague.
+- **Bonus ramassables** : soin, overclock, triple jet, bouclier, ricochet, bille explosive, rouleau.
+- **Dash** : esquive rapide avec courte invulnérabilité.
+- **Chargeur limité** : rechargement manuel ou automatique à zéro.
+- **États complets** : accueil, partie, pause, game over, redémarrage rapide, classement local.
+
+### 2.2 Bonus ramassables
+
+Les capsules apparaissent après les éliminations. La table de drop est partagée entre solo et multijoueur.
 
 | Bonus | Effet | Durée / charges |
 | --- | --- | --- |
@@ -144,95 +71,450 @@ Les capsules apparaissent après les éliminations, avec une table de drop parta
 | **Bille explosive** | Le prochain tir explose en zone, endommage les groupes et peint largement. | 1 charge, max 2 |
 | **Rouleau de peinture** | Le joueur peint le sol en se déplaçant. | 6 s |
 
-Les bonus actifs sont affichés dans le HUD avec icône, nom, durée restante et charges. En multijoueur, ils apparaissent aussi sur les cartes joueurs. Les effets sont sauvegardés avec la partie en cours.
+Les bonus actifs sont lisibles dans le HUD : icône, nom, durée restante, charges.  
+En multijoueur, ils apparaissent aussi sur les cartes joueurs.
 
-## Multijoueur progressif
+### 2.3 Mobile
 
-Le solo est inchangé. Depuis l’accueil, **MULTIJOUEUR** ouvre un écran dédié avec trois étapes :
+Le jeu détecte les écrans tactiles et bascule dans un schéma pensé pour les pouces.
 
-1. **COOP à 2, même écran** — deux joueurs, vagues partagées, pas de tir allié, réanimation en restant 1,5 s près du coéquipier à terre.
-2. **COOP en ligne, salon privé** — code à 6 caractères, lien d’invitation, salon prêt/pas prêt, reconnexion 20 s.
-3. **VERSUS 1 contre 1** — 90 s, réapparition rapide, chaque case peinte peut être volée à l’adversaire ; le territoire compte dans le score final.
+| Zone | Action |
+| --- | --- |
+| Moitié gauche | Glisser pour se déplacer ; le pad apparaît sous le doigt. |
+| Moitié droite | Glisser pour viser et tirer automatiquement en poussant à fond. |
+| **FEU** | Tir maintenu avec auto-visée ; l’anneau montre le chargeur. |
+| **DASH** | Esquive + i-frames ; anneau de recharge. |
+| **CHG** | Rechargement manuel. |
 
-### Commandes du duo local
+Conception mobile :
 
-| | Joueur 1 | Joueur 2 |
-| --- | --- | --- |
-| Clavier | WASD + souris · Espace tirer · Maj dash · R charger | Flèches · IJKL viser · Entrée tirer · Maj droit dash · Retour charger |
-| Manette | 1ʳᵉ manette si deux sont branchées | 2ᵉ manette, ou la seule manette branchée |
-| Mobile | Tactile (gauche bouge, droite vise, FEU/DASH/CHG) | Manette conseillée ; sinon préférez le mode en ligne |
+- **Canvas plein écran** : pas de bandes noires, pas de rectangle centré.
+- **Caméra multijoueur dynamique** : suit le joueur en ligne, le milieu des deux joueurs en local.
+- **Mini-carte** et **flèches de hors-champ** pour garder la lecture du terrain.
+- **Zones de sécurité** : encoche, barre d’accueil, coins arrondis.
+- **Rotation robuste** : le canvas mesure son conteneur, pas sa propre taille précédente.
+- **Plein écran** demandé au lancement quand l’API existe, sinon manifeste d’installation.
+- **Haptique** : dash, impact, élimination, boss ; coupable dans le HUD.
+- **Wake lock** : l’écran ne s’éteint pas pendant une partie.
+- **Budget FX mobile** : particules plafonnées, DPR adapté, pas de scanlines.
 
-### Jouer en ligne tout de suite (local)
+### 2.4 Multijoueur
+
+Depuis l’accueil, **MULTIJOUEUR** ouvre un écran dédié.
+
+| Mode | Principe |
+| --- | --- |
+| **COOP local** | Deux joueurs, même écran, vagues partagées, pas de tir allié, réanimation. |
+| **COOP en ligne** | Salon privé, code à 6 caractères, lien d’invitation, prêt / pas prêt, reconnexion. |
+| **VERSUS** | 90 secondes, réapparition rapide, territoire peint, score final. |
+
+En COOP, un joueur à terre peut être réanimé en restant près de lui.  
+En VERSUS, chaque case peinte peut être volée à l’adversaire : le territoire compte dans le score final.
+
+Le serveur en ligne est **autoritaire** : il valide les déplacements, tirs, dégâts, scores et peinture. Le client ne décide pas du résultat.
+
+### 2.5 Progression et sauvegarde
+
+Le jeu propose une carrière persistante :
+
+- pseudo et couleur de peinture ;
+- grade : **RECRUE → SPRAYEUR → VÉTÉRAN → LÉGENDE** ;
+- record, score cumulé, meilleure vague ;
+- éliminations, tirs, précision, couverture max, temps de jeu ;
+- historique des dernières parties ;
+- classement cloud par mode ;
+- réglages son / vibration synchronisés.
+
+Authentification Supabase :
+
+- **invité** en un clic ;
+- **email** par lien magique ;
+- repli local si le cloud n’est pas configuré.
+
+#### Sauvegarde en cours de partie
+
+En solo :
+
+- bouton **SAUVER** dans le HUD ;
+- raccourci **Ctrl+S** ;
+- **SAUVEGARDER ET QUITTER** dans la pause ;
+- carte **PARTIE EN COURS** à l’accueil et dans le vestiaire.
+
+La sauvegarde restaure :
+
+- vague, score, combo, temps ;
+- vie, munitions, bonus actifs ;
+- ennemis, apparitions à venir, bonus au sol ;
+- couverture et calque de peinture ;
+- adaptation à un autre écran ou une autre orientation.
+
+---
+
+## 3. Conception
+
+### 3.1 Identité visuelle et sonore
+
+Le jeu cherche une sensation d’arène sportive street :
+
+- court vert sombre, lignes chalk, bunkers bois/peinture ;
+- accents cyan, magenta, lime, or, orange ;
+- typographie display Bungee, texte Barlow ;
+- panneaux francs, ombres dures, pas de glassmorphism généralisé ;
+- peinture persistante au sol : le terrain garde la mémoire de la partie.
+
+Le feedback est central :
+
+- tremblements d’écran ;
+- hitstop bref sur les gros impacts ;
+- particules, anneaux, éclats ;
+- bannières de vague et de combo ;
+- sons synthétisés : tir, impact, splat, recharge, dash, bonus, boss ;
+- vibrations mobiles courtes et contextuelles.
+
+### 3.2 Architecture générale
+
+```text
+React / Tailwind
+├── App.tsx                 orchestration des écrans et moteurs
+├── components/             HUD, accueil, pause, game over, vestiaire, multi
+├── hooks/useProgression.ts session, stats, historique, sauvegardes
+└── lib/                    Supabase, scores locaux
+
+Canvas / jeu
+├── game/engine.ts          moteur solo : boucle, IA, FX, sauvegarde
+├── game/multiplayer.ts     client multi : rendu, entrées, réseau, caméra
+├── game/mpSim.ts           simulation pure partagée local + serveur
+├── game/mpProtocol.ts      messages client / serveur
+├── game/rules.ts           constantes, bonus, court, ennemis
+└── game/audio.ts           SFX WebAudio
+
+Serveur
+└── server/index.ts         salons WebSocket, autorité, heartbeat
+
+Données
+└── supabase/migrations/    profils, stats, runs, saved_runs, RLS
+```
+
+### 3.3 Pourquoi Canvas plutôt que DOM ?
+
+Le jeu manipule beaucoup d’objets mobiles : projectiles, particules, ennemis, peinture.  
+Canvas 2D permet :
+
+- un rendu maîtrisé à 60 fps ;
+- des sprites de peinture mis en cache ;
+- un court pré-bavé une seule fois ;
+- un calque de peinture séparé ;
+- des effets de caméra, shake et flash sans reflow DOM.
+
+React reste responsable de ce qu’il fait bien : menus, HUD, formulaires, états, progression.
+
+### 3.4 Simulation partagée
+
+Le multijoueur ne duplique pas les règles.
+
+- `rules.ts` contient les constantes communes.
+- `mpSim.ts` est une simulation pure : joueurs, ennemis, tirs, bonus, couverture.
+- Le duo local utilise cette simulation directement.
+- Le serveur en ligne utilise la même simulation.
+- Le client en ligne affiche, prédit et réconcilie.
+
+Cela évite d’avoir un gameplay local qui diverge du gameplay en ligne.
+
+### 3.5 Réseau
+
+Modèle choisi : **serveur autoritaire + snapshots + prédiction locale**.
+
+- Simulation serveur : **60 Hz**.
+- Snapshots : **20 Hz** en partie, plus lents en salon.
+- Client : prédiction du mouvement local, réconciliation à la réception des snapshots.
+- Salons : code court, lien d’invitation, hôte, prêt / pas prêt.
+- Reconnexion : jeton par joueur, grâce d’environ 20 secondes.
+- Heartbeat : les sockets fantômes sont nettoyés.
+- Limites : taille des messages, cadence d’entrées, nombre de salons / clients.
+
+Le serveur ne fait pas confiance au client pour les dégâts, les scores ou la peinture.
+
+### 3.6 Rendu mobile plein écran
+
+Le problème classique des jeux canvas sur mobile est la rotation : le canvas garde une ancienne taille en pixels et laisse une zone noire.
+
+La solution appliquée :
+
+1. mesurer le **conteneur**, pas le canvas ;
+2. garder le canvas en `width: 100%; height: 100%` ;
+3. recalculer la résolution interne avec le DPR ;
+4. écouter `resize`, `orientationchange`, `screen.orientation`, `visualViewport` et `ResizeObserver` ;
+5. recalculer plusieurs fois après une rotation, car les navigateurs mobiles publient la taille en plusieurs temps ;
+6. en multijoueur, recaler immédiatement la caméra pour couvrir l’écran.
+
+En solo, la rotation préserve aussi la partie : positions reprojetées, couverture ré-échantillonnée, peinture conservée.
+
+### 3.7 Données et sécurité
+
+Supabase est utilisé pour la progression, pas pour le temps réel.
+
+Tables principales :
+
+| Table | Rôle |
+| --- | --- |
+| `profiles` | identité, couleur, réglages |
+| `player_stats` | carrière agrégée |
+| `runs` | parties terminées |
+| `saved_runs` | partie en cours sauvegardée |
+
+Principes :
+
+- **RLS activée** sur les tables exposées.
+- Un joueur ne lit que ses propres lignes.
+- L’écriture des parties passe par `record_run()`, fonction `security definer`.
+- L’identité vient du JWT, jamais d’un paramètre client.
+- Les valeurs sont bornées côté SQL.
+- Le classement public ne renvoie que des champs sûrs : pseudo, couleur, score, vague, couverture, grade, date.
+- La clé `sb_publishable_…` est publique par design ; elle ne remplace pas les politiques RLS.
+- Aucune clé `service_role` ou `sb_secret_…` ne doit être mise dans le front.
+
+### 3.8 Performance
+
+Choix principaux :
+
+- court et bunkers pré-bavés dans un canvas hors écran ;
+- sprites d’éclats de peinture générés une fois ;
+- calque de peinture séparé ;
+- couverture calculée par grille, pas par pixel ;
+- particules plafonnées ;
+- DPR limité sur grands écrans ;
+- effets mobiles allégés ;
+- build single-file pour un chargement simple.
+
+---
+
+## 4. Démarrage rapide
+
+### Installer et lancer le front
 
 ```bash
-# terminal 1 : serveur de salons
-npx tsx server/index.ts
+npm install
+npm run dev
+```
 
-# terminal 2 : front
+Ouvre l’URL affichée par Vite, généralement <http://localhost:5173>.
+
+### Lancer le multijoueur en local
+
+Terminal 1 :
+
+```bash
+npx tsx server/index.ts
+```
+
+Terminal 2 :
+
+```bash
 VITE_MULTIPLAYER_URL=ws://localhost:8787 npm run dev
 ```
 
-Créez un salon, partagez le code, ouvrez une seconde fenêtre. Le serveur est autoritaire : il valide tirs, dégâts, scores et peinture.
+Tu peux aussi créer un fichier `.env` à partir de `.env.example`.
 
-### Mettre le multijoueur en production
-
-1. Déployez le serveur avec le blueprint **`render.yaml`** (Render → New → Blueprint), ou sur Fly.io / un VPS avec `npx tsx server/index.ts`.
-2. Sur Netlify, ajoutez la variable d’environnement :
-   ```
-   VITE_MULTIPLAYER_URL=wss://votre-serveur.onrender.com
-   ```
-3. Redéployez le front. Sans cette variable, le duo local reste jouable et l’écran en ligne explique quoi configurer.
-
-Détails du protocole, variables et reconnexion : [`server/README.md`](./server/README.md).
-
-### Sous le capot
-
-- `src/game/rules.ts` : constantes communes (court, ennemis, joueur).
-- `src/game/mpSim.ts` : simulation pure, utilisée par le duo local **et** le serveur.
-- `src/game/multiplayer.ts` : rendu, entrées clavier/manettes/tactile, prédiction locale + réconciliation.
-- `server/index.ts` : salons WebSocket, 60 Hz, snapshots 20 Hz, heartbeat, limites anti-abus.
-
-## Jouer
-
-| Clavier | Action | Tactile |
-| --- | --- | --- |
-| `W A S D` / flèches | Se déplacer | Glisser sur la moitié gauche |
-| Souris | Viser | Glisser sur la moitié droite (tir auto en poussant) |
-| `Clic G` / `Espace` | Arroser le terrain | — (automatique) |
-| `Maj` | Dash + i-frames | Pad DASH |
-| `R` | Recharger | — (auto à 0 bille) |
-| `P` / `Échap` | Pause | Bouton pause en haut à droite |
-| `M` / `V` / `F` | Son / vibration / plein écran | Boutons son, vibration, plein écran |
-
-Le principe : éclabousser les vagues, enchaîner les splats pour le multiplicateur (jusqu'à x6) et **peindre le court** — chaque tir raté tache le sol, et la couverture de peinture est versée en bonus à la fin de la vague. Boss tous les 5 niveaux.
-
-## Scripts
+### Build de production
 
 ```bash
-npm run dev       # Vite + HMR
-npm run build     # → dist/ (index.html autonome ~321 Ko, ~97 Ko gzip + manifeste/icône)
-npm run preview   # sert le build localement
-npx tsc --noEmit  # typage strict
+npm run build
+npm run preview
 ```
 
-## Structure
+Le build produit `dist/index.html`, autonome, avec manifeste et icône.
 
+---
+
+## 5. Scripts et commandes
+
+| Commande | Rôle |
+| --- | --- |
+| `npm run dev` | front en développement avec HMR |
+| `npm run build` | build de production dans `dist/` |
+| `npm run preview` | sert le build localement |
+| `npx tsc --noEmit` | vérification du typage front |
+| `npx tsc --noEmit -p server/tsconfig.json` | vérification du typage serveur |
+| `npx tsx server/index.ts` | serveur de salons multijoueur |
+| `./scripts/deploy.sh` | déploiement Netlify par API, sans Git |
+
+---
+
+## 6. Variables d’environnement
+
+| Variable | Où | Rôle |
+| --- | --- | --- |
+| `VITE_SUPABASE_URL` | front | URL du projet Supabase |
+| `VITE_SUPABASE_ANON_KEY` | front | clé publishable Supabase |
+| `VITE_MULTIPLAYER_URL` | front | URL WebSocket du serveur de salons |
+| `PORT` | serveur | port HTTP + WebSocket, défaut `8787` |
+| `MAX_ROOMS` | serveur | salons simultanés max, défaut `200` |
+| `MAX_CLIENTS` | serveur | connexions simultanées max, défaut `400` |
+| `ALLOWED_ORIGIN` | serveur | origine WebSocket autorisée, optionnel |
+
+Exemple front :
+
+```env
+VITE_SUPABASE_URL=https://votre-projet.supabase.co
+VITE_SUPABASE_ANON_KEY=sb_publishable_…
+VITE_MULTIPLAYER_URL=wss://votre-serveur.onrender.com
 ```
-index.html                  méta plein écran, manifeste, favicon SVG inline, polices
-public/                     manifest.webmanifest (fullscreen + paysage) + icône d'installation
-render.yaml                 blueprint du serveur de salons (Render)
-.env.example                VITE_MULTIPLAYER_URL
-netlify.toml                build + publish + redirect + en-têtes + [dev]
-.nvmrc / .gitignore         parité Node avec Netlify, exclusions
-src/App.tsx                 monte le canvas, orchestre menu / jeu / pause / game-over
-src/game/engine.ts          boucle solo 60 fps, IA, collisions, peinture du sol, particules
-src/game/rules.ts           règles communes solo / multijoueur
-src/game/mpSim.ts           simulation multijoueur pure (local + serveur)
-src/game/multiplayer.ts     client multijoueur : rendu, entrées, réseau, prédiction
-src/game/mpProtocol.ts      messages client / serveur
-server/index.ts             serveur de salons autoritaire (ws)
-src/game/audio.ts           kit de SFX synthétisé (WebAudio)
-src/components/Hud.tsx      HUD in-game (jauge de peinture, vague, combo, couverture, munitions)
-src/components/Screens.tsx  démarrage, pause, game-over + signature du tableau
-src/lib/scores.ts           tableau des records local
+
+---
+
+## 7. Déploiement
+
+### 7.1 Front sur Netlify
+
+Le dépôt contient `netlify.toml`.
+
+1. **Add new site → Import an existing project**.
+2. Choisir le dépôt GitHub.
+3. Vérifier :
+   - Build command : `npm run build`
+   - Publish directory : `dist`
+4. Ajouter les variables d’environnement.
+5. Déployer.
+
+Chaque push sur `main` peut relancer un build.
+
+### 7.2 GitHub Actions
+
+Le workflow `.github/workflows/netlify.yml` peut builder, typer et déployer.
+
+Secrets GitHub à ajouter :
+
+```text
+NETLIFY_AUTH_TOKEN
+NETLIFY_SITE_ID
 ```
+
+Le workflow peut aussi publier un aperçu par PR et archiver `dist/`.
+
+### 7.3 Serveur multijoueur
+
+Le fichier `render.yaml` décrit un service Node :
+
+- build : `npm ci`
+- start : `npx tsx server/index.ts`
+- health check : `/health`
+
+Sur Render : **New → Blueprint**, puis choisir le dépôt.  
+Ensuite, mettre l’URL publique dans `VITE_MULTIPLAYER_URL` côté Netlify, en `wss://`.
+
+Le serveur peut aussi tourner sur Fly.io, un VPS, ou n’importe quel hébergeur Node capable de garder des WebSockets ouverts.
+
+### 7.4 Supabase
+
+1. Ouvrir **SQL Editor**.
+2. Exécuter :
+   - `supabase/migrations/202610280001_progression.sql`
+   - `supabase/migrations/202610280002_saved_runs.sql`
+3. Activer **Anonymous Sign-Ins** dans Authentication.
+4. Configurer `Site URL` et les Redirect URLs.
+5. Ajouter les variables Supabase dans Netlify.
+
+Guide détaillé : [`supabase/README.md`](./supabase/README.md).
+
+---
+
+## 8. Structure du dépôt
+
+```text
+.github/workflows/        CI / déploiement Netlify
+public/                   manifeste PWA, icône
+scripts/                  déploiement Netlify par API
+server/                   serveur de salons WebSocket
+supabase/                 migrations SQL + guide
+src/
+├── App.tsx               point d’entrée, écrans, moteurs
+├── components/           HUD, Screens, Multiplayer, Progression
+├── game/                 engine, multiplayer, mpSim, rules, audio, protocol
+├── hooks/                useProgression
+├── lib/                  supabase, scores locaux
+└── index.css             thème Tailwind, styles arcade
+.env.example              variables front
+netlify.toml              build, redirects, en-têtes
+render.yaml               blueprint serveur
+```
+
+---
+
+## 9. Contrôles
+
+### Solo / clavier-souris
+
+| Action | Commande |
+| --- | --- |
+| Se déplacer | WASD ou flèches |
+| Viser | souris |
+| Tirer | clic gauche ou Espace |
+| Dash | Maj |
+| Recharger | R |
+| Pause | P ou Échap |
+| Sauvegarder | bouton SAUVER ou Ctrl+S |
+| Son | M |
+| Vibration | V |
+| Plein écran | F |
+
+### Duo local
+
+| | Joueur 1 | Joueur 2 |
+| --- | --- | --- |
+| Clavier | WASD + souris · Espace · Maj · R | Flèches · IJKL viser · Entrée tirer · Maj droit dash · Retour charger |
+| Manette | 1ʳᵉ manette si deux sont branchées | 2ᵉ manette, ou la seule manette branchée |
+| Mobile | tactile | manette conseillée ; sinon mode en ligne |
+
+### Mobile
+
+| Action | Commande |
+| --- | --- |
+| Déplacement | glisser à gauche |
+| Viser / tirer | glisser à droite |
+| Tir auto-visé | bouton FEU |
+| Dash | bouton DASH |
+| Recharger | bouton CHG |
+| Pause / son / vibration | boutons du HUD |
+
+---
+
+## 10. Qualité et vérifications
+
+Le projet a été vérifié sur plusieurs axes :
+
+- typage strict front et serveur ;
+- build de production ;
+- boucle solo : vagues, score, bonus, game over ;
+- sauvegarde / reprise avec peinture et bonus ;
+- rotation mobile portrait / paysage ;
+- rendu plein écran sans letterbox ;
+- bonus : bouclier, ricochet, explosion, rouleau ;
+- salons multijoueur : création, jonction, prêt, démarrage, reconnexion ;
+- simulation COOP et VERSUS ;
+- politiques Supabase RLS et fonctions d’écriture.
+
+Les vérifications réseau et moteur ont été faites avec des scénarios headless et des clients WebSocket réels.
+
+---
+
+## 11. Pistes d’évolution
+
+Quelques suites naturelles :
+
+- classement mondial signé côté serveur ;
+- matchmaking simple ;
+- replays / killcams ;
+- skins de marqueur et traînées ;
+- cartes supplémentaires ;
+- mode entraînement ;
+- tutoriel interactif ;
+- statistiques avancées par arme / bonus ;
+- support manette dans les menus ;
+- export / import de sauvegarde.
+
+---
+
+## 12. Auteur
+
+Projet développé par **loba225samuel-coder**.  
+Dépôt : <https://github.com/loba225samuel-coder/painballv2>
