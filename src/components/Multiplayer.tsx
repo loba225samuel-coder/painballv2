@@ -36,6 +36,8 @@ interface Props {
   result: MpResult | null;
   error: string | null;
   serverUrl: string;
+  initialName?: string;
+  onNameChange?: (name: string) => void;
   muted: boolean;
   vibe: boolean;
   isTouch: boolean;
@@ -155,6 +157,10 @@ export default function Multiplayer(props: Props) {
   }, [hud.connection, hud.code]);
 
   useEffect(() => {
+    if (props.initialName) setName(props.initialName);
+  }, [props.initialName]);
+
+  useEffect(() => {
     const q = new URLSearchParams(window.location.search);
     const room = q.get("room");
     if (room) setCode(room.toUpperCase().slice(0, 6));
@@ -192,6 +198,7 @@ export default function Multiplayer(props: Props) {
     const clean = v.replace(/[^\p{L}\p{N} _-]/gu, "").slice(0, 12);
     setName(clean);
     localStorage.setItem("pb.name", clean);
+    props.onNameChange?.(clean);
   };
 
   return (

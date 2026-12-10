@@ -23,6 +23,8 @@ export interface MpHudPlayer {
   finalScore: number;
   kills: number;
   deaths: number;
+  shots: number;
+  hits: number;
   down: boolean;
   revive: number;
   connected: boolean;
@@ -807,6 +809,8 @@ export class MultiplayerGame {
       finalScore: finalScore(s, p),
       kills: p.kills,
       deaths: p.deaths,
+      shots: p.shots,
+      hits: p.hits,
       down: p.down,
       revive: p.revive,
       connected: p.connected,
