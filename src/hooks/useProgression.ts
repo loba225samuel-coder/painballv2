@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
+import type { SavedRun } from "@/game/engine";
 
 export type GameMode = "solo" | "coop" | "versus";
 export type CloudStatus = "loading" | "local" | "guest" | "account" | "error";
@@ -70,6 +71,14 @@ export interface LeaderRow {
   created_at: string;
 }
 
+export interface SavedRunMeta {
+  mode: GameMode;
+  wave: number;
+  score: number;
+  savedAt: number;
+  label: string;
+}
+
 export interface RunInput {
   mode: GameMode;
   score: number;
@@ -89,6 +98,37 @@ export function gradeFor(totalScore: number, bestWave: number) {
   if (bestWave >= 10 || totalScore >= 150000) return "VÉTÉRAN";
   if (bestWave >= 5 || totalScore >= 40000) return "SPRAYEUR";
   return "RECRUE";
+}
+
+const SAVE_KEY = "pb2d.save.solo";
+
+function readLocalSave(): SavedRun | null {
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SavedRun;
+    if (!parsed || parsed.v !== 1 || parsed.mode !== "solo") return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalSave(save: SavedRun) {
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify(save));
+  } catch {
+    // quota dépassé : on garde au moins la progression, sans le calque de peinture
+    try {
+      localStorage.setItem(SAVE_KEY, JSON.stringify({ ...save, paint: "" }));
+    } catch {
+      /* stockage indisponible */
+    }
+  }
+}
+
+function metaOf(save: SavedRun): SavedRunMeta {
+  return { mode: save.mode, wave: save.wave, score: save.score, savedAt: save.savedAt, label: save.label };
 }
 
 function friendlyAuthError(message: string) {
@@ -118,6 +158,8 @@ export function useProgression() {
   const [error, setError] = useState<string | null>(null);
   const [magicSent, setMagicSent] = useState(false);
   const [lastSync, setLastSync] = useState<number | null>(null);
+  const [saveMeta, setSaveMeta] = useState<SavedRunMeta | null>(null);
+  const [saveBusy, setSaveBusy] = useState(false);
   const pendingRun = useRef<RunInput | null>(null);
 
   const userId = session?.user.id ?? null;
@@ -322,6 +364,104 @@ export function useProgression() {
     [userId]
   );
 
+  /* ---------- sauvegarde de partie en cours ---------- */
+
+  const refreshSave = useCallback(async () => {
+    const local = readLocalSave();
+    let cloud: SavedRun | null = null;
+    if (userId) {
+      const { data, error: e } = await supabase
+        .from("saved_runs")
+        .select("*")
+        .eq("user_id", userId)
+        .eq("mode", "solo")
+        .maybeSingle();
+      if (e) setError(friendlyDbError(e.message));
+      else if (data) {
+        const row = data as { state: Omit<SavedRun, "paint">; paint: string | null; saved_at: string };
+        cloud = { ...(row.state as SavedRun), paint: row.paint ?? "" };
+        if (!cloud.savedAt) cloud.savedAt = new Date(row.saved_at).getTime();
+      }
+    }
+    const chosen = !cloud ? local : !local ? cloud : local.savedAt >= cloud.savedAt ? local : cloud;
+    setSaveMeta(chosen ? metaOf(chosen) : null);
+    // si la sauvegarde locale est plus récente, on la remonte dans le cloud
+    if (userId && local && (!cloud || local.savedAt > cloud.savedAt)) {
+      const { paint, ...state } = local;
+      await supabase.from("saved_runs").upsert({
+        user_id: userId,
+        mode: "solo",
+        state,
+        paint,
+        wave: local.wave,
+        score: Math.round(local.score),
+        label: local.label.slice(0, 80),
+        saved_at: new Date(local.savedAt).toISOString(),
+      });
+    }
+  }, [userId]);
+
+  useEffect(() => {
+    void refreshSave();
+  }, [refreshSave]);
+
+  const saveGame = useCallback(
+    async (save: SavedRun): Promise<"cloud" | "local" | null> => {
+      if (!save || save.v !== 1) return null;
+      setSaveBusy(true);
+      writeLocalSave(save);
+      setSaveMeta(metaOf(save));
+      let result: "cloud" | "local" = "local";
+      if (userId) {
+        const { paint, ...state } = save;
+        const { error: e } = await supabase.from("saved_runs").upsert({
+          user_id: userId,
+          mode: "solo",
+          state,
+          paint,
+          wave: save.wave,
+          score: Math.round(save.score),
+          label: save.label.slice(0, 80),
+          saved_at: new Date(save.savedAt).toISOString(),
+        });
+        if (e) setError(friendlyDbError(e.message));
+        else {
+          result = "cloud";
+          setLastSync(Date.now());
+        }
+      }
+      setSaveBusy(false);
+      return result;
+    },
+    [userId]
+  );
+
+  const loadSavedGame = useCallback(async (): Promise<SavedRun | null> => {
+    const local = readLocalSave();
+    if (!userId) return local;
+    const { data, error: e } = await supabase
+      .from("saved_runs")
+      .select("*")
+      .eq("user_id", userId)
+      .eq("mode", "solo")
+      .maybeSingle();
+    if (e || !data) return local;
+    const row = data as { state: Omit<SavedRun, "paint">; paint: string | null; saved_at: string };
+    const cloud = { ...(row.state as SavedRun), paint: row.paint ?? "" };
+    if (!cloud.savedAt) cloud.savedAt = new Date(row.saved_at).getTime();
+    if (!local) return cloud;
+    return local.savedAt >= cloud.savedAt ? local : cloud;
+  }, [userId]);
+
+  const deleteGame = useCallback(async () => {
+    localStorage.removeItem(SAVE_KEY);
+    setSaveMeta(null);
+    if (userId) {
+      const { error: e } = await supabase.from("saved_runs").delete().eq("user_id", userId).eq("mode", "solo");
+      if (e) setError(friendlyDbError(e.message));
+    }
+  }, [userId]);
+
   return {
     status,
     session,
@@ -334,6 +474,8 @@ export function useProgression() {
     error,
     magicSent,
     lastSync,
+    saveMeta,
+    saveBusy,
     grade: gradeFor(stats?.total_score ?? 0, stats?.best_wave ?? 0),
     cloudBest: stats?.best_score ?? 0,
     enableGuest,
@@ -346,6 +488,10 @@ export function useProgression() {
     setColor,
     refresh,
     loadLeaderboard,
+    saveGame,
+    loadSavedGame,
+    deleteGame,
+    refreshSave,
     clearError: () => setError(null),
   };
 }
