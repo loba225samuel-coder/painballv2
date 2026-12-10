@@ -1,28 +1,28 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PaintballGame, type HudState, type RunResult, type Status } from "@/game/engine";
+import { MultiplayerGame, type MpHud, type MpResult } from "@/game/multiplayer";
+import type { MpMode } from "@/game/mpSim";
 import Hud from "@/components/Hud";
+import Multiplayer from "@/components/Multiplayer";
 import { GameOverScreen, PauseScreen, StartScreen } from "@/components/Screens";
 import { bestScore, loadScores, saveScore, type ScoreRow } from "@/lib/scores";
 import { Maximize } from "lucide-react";
 
 const EMPTY_HUD: HudState = {
-  hp: 6,
-  maxHp: 6,
-  score: 0,
-  wave: 1,
-  combo: 1,
-  comboPct: 0,
-  enemies: 0,
-  coverage: 0,
-  ammo: 12,
-  mag: 12,
-  time: 0,
-  dashPct: 1,
-  powerName: "",
-  powerPct: 0,
+  hp: 6, maxHp: 6, score: 0, wave: 1, combo: 1, comboPct: 0, enemies: 0, coverage: 0,
+  ammo: 12, mag: 12, time: 0, dashPct: 1, powerName: "", powerPct: 0,
 };
 
-/* --- aides plein écran / verrouillage d'écran (iOS n'a pas l'API) --- */
+const EMPTY_MP: MpHud = {
+  transport: "local", connection: "offline", phase: "lobby", mode: "coop", code: "", hostId: null, meId: "",
+  localPaused: false, countdown: 0, wave: 0, time: 0, timeLeft: 90, teamScore: 0, combo: 1, comboPct: 0,
+  enemies: 0, coverage: 0, ping: 0, players: [], gamepads: 0,
+};
+
+const SERVER_URL =
+  import.meta.env.VITE_MULTIPLAYER_URL ||
+  (typeof window !== "undefined" && ["localhost", "127.0.0.1"].includes(window.location.hostname) ? "ws://localhost:8787" : "");
+
 const fsElement = () =>
   (document.fullscreenElement || (document as unknown as { webkitFullscreenElement?: Element }).webkitFullscreenElement) ?? null;
 
@@ -43,105 +43,110 @@ async function leaveFullscreen() {
     const d = document as Document & { webkitExitFullscreen?: () => Promise<void> };
     if (d.exitFullscreen && fsElement()) await d.exitFullscreen();
     else if (d.webkitExitFullscreen) await d.webkitExitFullscreen();
-  } catch {
-    /* noop */
-  }
+  } catch { /* noop */ }
 }
 
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const gameRef = useRef<PaintballGame | null>(null);
+  const soloRef = useRef<PaintballGame | null>(null);
+  const mpRef = useRef<MultiplayerGame | null>(null);
   const wakeRef = useRef<{ release: () => void } | null>(null);
   const autoFsRef = useRef(false);
 
+  const [active, setActive] = useState<"solo" | "mp">(() =>
+    typeof window !== "undefined" && new URLSearchParams(window.location.search).get("mode") === "multi" ? "mp" : "solo"
+  );
   const [status, setStatus] = useState<Status>("menu");
   const [hud, setHud] = useState<HudState>(EMPTY_HUD);
   const [result, setResult] = useState<RunResult | null>(null);
   const [rows, setRows] = useState<ScoreRow[]>([]);
   const [rank, setRank] = useState<number | null>(null);
+
+  const [mpHud, setMpHud] = useState<MpHud>(EMPTY_MP);
+  const [mpResult, setMpResult] = useState<MpResult | null>(null);
+  const [mpError, setMpError] = useState<string | null>(null);
+  const [mpMenuOpen, setMpMenuOpen] = useState(false);
+
   const [muted, setMuted] = useState(() => localStorage.getItem("pb.muted") === "1");
   const [vibe, setVibe] = useState(() => localStorage.getItem("pb.vibe") !== "0");
   const [toast, setToast] = useState<string | null>(null);
-
-  const isTouch = useMemo(
-    () => typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)")?.matches,
-    []
-  );
-  const [portrait, setPortrait] = useState(
-    () => typeof window !== "undefined" && window.innerHeight > window.innerWidth
-  );
   const [fullscreen, setFullscreen] = useState(false);
+  const [portrait, setPortrait] = useState(() => typeof window !== "undefined" && window.innerHeight > window.innerWidth);
 
+  const isTouch = useMemo(() => typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)")?.matches, []);
   const say = useCallback((msg: string) => {
     setToast(msg);
-    window.setTimeout(() => setToast(null), 3200);
+    window.setTimeout(() => setToast(null), 3400);
   }, []);
 
-  /* ---------------- moteur ---------------- */
+  /* ---------------- moteurs ---------------- */
   useEffect(() => {
     setRows(loadScores());
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const game = new PaintballGame(canvas, {
-      onHud: setHud,
-      onStatus: setStatus,
-      onGameOver: (r) => {
-        setResult(r);
-        setRank(null);
-      },
-    });
-    gameRef.current = game;
+
+    if (active === "solo") {
+      const game = new PaintballGame(canvas, {
+        onHud: setHud,
+        onStatus: setStatus,
+        onGameOver: (r) => { setResult(r); setRank(null); },
+      });
+      soloRef.current = game;
+    } else {
+      const game = new MultiplayerGame(canvas, {
+        onHud: setMpHud,
+        onResult: (r) => { setMpResult(r); setMpMenuOpen(false); },
+        onError: (m) => { setMpError(m); say(m); },
+        onPauseIntent: () => setMpMenuOpen(true),
+      });
+      mpRef.current = game;
+    }
 
     let rt = 0;
-    const onResize = () => {
-      // re-bavure du court coûte cher : on laisse la viewport se stabiliser
+    const resize = () => {
       clearTimeout(rt);
-      rt = window.setTimeout(() => game.resize(), 90);
+      rt = window.setTimeout(() => (active === "solo" ? soloRef.current : mpRef.current)?.resize(), 90);
     };
     const onOrient = () => setPortrait(window.innerHeight > window.innerWidth);
-    window.addEventListener("resize", onResize);
+    const onFs = () => setFullscreen(!!fsElement());
+    window.addEventListener("resize", resize);
     window.addEventListener("orientationchange", onOrient);
+    document.addEventListener("fullscreenchange", onFs);
+    document.addEventListener("webkitfullscreenchange", onFs);
     onOrient();
-    const onFsChange = () => setFullscreen(!!fsElement());
-    document.addEventListener("fullscreenchange", onFsChange);
-    document.addEventListener("webkitfullscreenchange", onFsChange);
     return () => {
-      window.removeEventListener("resize", onResize);
+      window.removeEventListener("resize", resize);
       window.removeEventListener("orientationchange", onOrient);
-      document.removeEventListener("fullscreenchange", onFsChange);
-      document.removeEventListener("webkitfullscreenchange", onFsChange);
+      document.removeEventListener("fullscreenchange", onFs);
+      document.removeEventListener("webkitfullscreenchange", onFs);
       clearTimeout(rt);
-      game.destroy();
-      gameRef.current = null;
+      soloRef.current?.destroy();
+      mpRef.current?.destroy();
+      soloRef.current = null;
+      mpRef.current = null;
     };
-  }, []);
+  }, [active, say]);
 
-  // une rotation pendant une partie = pause, pas de morts gratuites
+  // rotation : on pause le local, jamais le serveur
   useEffect(() => {
-    if (isTouch && status === "playing") gameRef.current?.pause();
+    if (!isTouch) return;
+    if (active === "solo" && status === "playing") soloRef.current?.pause();
+    if (active === "mp" && mpHud.transport === "local" && mpHud.phase === "playing" && !mpHud.localPaused) mpRef.current?.togglePause();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [portrait]);
 
-  /* ---------------- écran reste allumé ---------------- */
+  /* ---------------- wake lock ---------------- */
   useEffect(() => {
-    const wanted = isTouch && status === "playing";
-    const nav = navigator as Navigator & { wakeLock?: { request: (t: "screen") => Promise<{ release: () => void; type: string }> } };
+    const wanted =
+      isTouch &&
+      ((active === "solo" && status === "playing") ||
+        (active === "mp" && (mpHud.phase === "playing" || mpHud.phase === "countdown") && mpHud.connection !== "offline"));
+    const nav = navigator as Navigator & { wakeLock?: { request: (t: "screen") => Promise<{ release: () => void }> } };
     if (wanted && !wakeRef.current && nav.wakeLock) {
-      nav.wakeLock
-        .request("screen")
-        .then((lock) => {
-          wakeRef.current = lock;
-        })
-        .catch(() => {
-          /* refusé : pas grave */
-        });
+      nav.wakeLock.request("screen").then((l) => (wakeRef.current = l)).catch(() => {});
     }
     if (!wanted && wakeRef.current) {
-      try {
-        wakeRef.current.release();
-      } catch {
-        /* noop */
-      }
+      try { wakeRef.current.release(); } catch { /* noop */ }
       wakeRef.current = null;
     }
     const relock = () => {
@@ -151,40 +156,81 @@ export default function App() {
     };
     document.addEventListener("visibilitychange", relock);
     return () => document.removeEventListener("visibilitychange", relock);
-  }, [status, isTouch]);
+  }, [active, status, mpHud.phase, mpHud.connection, isTouch]);
 
   /* ---------------- actions ---------------- */
-  const start = useCallback(async () => {
-    setResult(null);
-    setRank(null);
-    // premier lancement sur mobile : on prend tout l'écran (geste utilisateur requis)
-    if (isTouch && !autoFsRef.current && !fsElement()) {
-      autoFsRef.current = true;
-      const ok = await goFullscreen();
-      if (!ok && typeof (document.documentElement as HTMLElement).requestFullscreen !== "function") {
-        say("PLEIN ÉCRAN : AJOUTE LE JEU À L'ÉCRAN D'ACCUEIL POUR LE LANCER SANS BARRE DE NAVIGATION");
-      }
+  const ensureFullscreen = useCallback(async () => {
+    if (!isTouch || autoFsRef.current || fsElement()) return;
+    autoFsRef.current = true;
+    const ok = await goFullscreen();
+    if (!ok && typeof (document.documentElement as HTMLElement).requestFullscreen !== "function") {
+      say("PLEIN ÉCRAN : AJOUTE LE JEU À L'ÉCRAN D'ACCUEIL POUR UNE VUE SANS BARRE");
     }
-    gameRef.current?.start();
   }, [isTouch, say]);
 
-  const toMenu = useCallback(() => {
+  const startSolo = useCallback(async () => {
     setResult(null);
     setRank(null);
-    gameRef.current?.toMenu();
+    await ensureFullscreen();
+    soloRef.current?.start();
+  }, [ensureFullscreen]);
+
+  const openMultiplayer = useCallback(async () => {
+    setMpResult(null);
+    setMpError(null);
+    setMpMenuOpen(false);
+    setMpHud(EMPTY_MP);
+    setActive("mp");
+    await ensureFullscreen();
+  }, [ensureFullscreen]);
+
+  const backToSolo = useCallback(() => {
+    mpRef.current?.leave();
+    setMpResult(null);
+    setMpError(null);
+    setMpMenuOpen(false);
+    setActive("solo");
+  }, []);
+
+  const startLocal = useCallback(async (mode: MpMode) => {
+    setMpResult(null);
+    setMpError(null);
+    setMpMenuOpen(false);
+    await ensureFullscreen();
+    mpRef.current?.startLocal(mode);
+  }, [ensureFullscreen]);
+
+  const createRoom = useCallback(async (name: string, mode: MpMode) => {
+    setMpResult(null);
+    setMpError(null);
+    await ensureFullscreen();
+    mpRef.current?.createRoom(name, mode, SERVER_URL);
+  }, [ensureFullscreen]);
+
+  const joinRoom = useCallback(async (code: string, name: string) => {
+    setMpResult(null);
+    setMpError(null);
+    await ensureFullscreen();
+    mpRef.current?.joinRoom(code, name, SERVER_URL);
+  }, [ensureFullscreen]);
+
+  const leaveRoom = useCallback(() => {
+    mpRef.current?.leave();
+    setMpResult(null);
+    setMpError(null);
+    setMpMenuOpen(false);
+    setMpHud(EMPTY_MP);
   }, []);
 
   const toggleMute = useCallback(() => {
-    const g = gameRef.current;
-    if (!g) return;
-    setMuted(g.toggleMute());
-  }, []);
+    const g = active === "solo" ? soloRef.current : mpRef.current;
+    if (g) setMuted(g.toggleMute());
+  }, [active]);
 
   const toggleVibe = useCallback(() => {
-    const g = gameRef.current;
-    if (!g) return;
-    setVibe(g.toggleVibe());
-  }, []);
+    const g = active === "solo" ? soloRef.current : mpRef.current;
+    if (g && "toggleVibe" in g) setVibe(g.toggleVibe());
+  }, [active]);
 
   const toggleFullscreen = useCallback(async () => {
     if (fsElement()) {
@@ -194,126 +240,107 @@ export default function App() {
     }
     const ok = await goFullscreen();
     setFullscreen(!!fsElement());
-    if (!ok) say("PLEIN ÉCRAN NON DISPO SUR CE NAVIGATEUR — PASSE PAR « AJOUTER À L'ÉCRAN D'ACCUEIL »");
+    if (!ok) say("PLEIN ÉCRAN NON DISPO — UTILISE « AJOUTER À L'ÉCRAN D'ACCUEIL »");
   }, [say]);
 
-  // raccourcis hors partie (le moteur gère les touches de jeu)
+  const mpPause = useCallback(() => {
+    if (mpHud.transport === "local" && !mpHud.localPaused) mpRef.current?.togglePause();
+    setMpMenuOpen(true);
+  }, [mpHud.transport, mpHud.localPaused]);
+
+  const mpResume = useCallback(() => {
+    setMpMenuOpen(false);
+    mpRef.current?.resume();
+  }, []);
+
+  // raccourcis clavier hors champs de saisie
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      const s = gameRef.current?.status;
-      if (s === "menu" && (e.code === "Space" || e.code === "Enter" || e.code === "NumpadEnter")) {
+      if (e.code === "KeyM") return toggleMute();
+      if (e.code === "KeyV") return toggleVibe();
+      if (e.code === "KeyF") return void toggleFullscreen();
+      if (active === "solo") {
+        const s = soloRef.current?.status;
+        if (s === "menu" && (e.code === "Space" || e.code === "Enter")) { e.preventDefault(); void startSolo(); }
+        else if (s === "gameover" && (e.code === "KeyR" || e.code === "Space" || e.code === "Enter")) { e.preventDefault(); void startSolo(); }
+        else if (s === "paused" && (e.code === "Enter" || e.code === "KeyR")) { e.preventDefault(); void startSolo(); }
+      } else if (mpResult && (e.code === "KeyR" || e.code === "Enter")) {
         e.preventDefault();
-        void start();
-      } else if (s === "gameover" && (e.code === "KeyR" || e.code === "Space" || e.code === "Enter")) {
-        e.preventDefault();
-        void start();
-      } else if (s === "paused" && (e.code === "Enter" || e.code === "KeyR")) {
-        e.preventDefault();
-        void start();
-      } else if (e.code === "KeyM") {
-        toggleMute();
-      } else if (e.code === "KeyV") {
-        toggleVibe();
-      } else if (e.code === "KeyF") {
-        void toggleFullscreen();
+        if (mpResult.transport === "local") void startLocal(mpResult.mode);
+        else if (mpHud.hostId === mpHud.meId) mpRef.current?.requestStart();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [start, toggleMute, toggleVibe, toggleFullscreen]);
+  }, [active, mpResult, mpHud.hostId, mpHud.meId, startSolo, startLocal, toggleMute, toggleVibe, toggleFullscreen]);
 
-  const handleSave = useCallback(
-    (name: string) => {
-      if (rank !== null || !result) return;
-      const out = saveScore({
-        name: name || "ACE",
-        score: result.score,
-        wave: result.wave,
-        kills: result.kills,
-        coverage: result.coverage,
-        date: Date.now(),
-      });
-      setRows(out.rows);
-      setRank(out.rank - 1);
-    },
-    [rank, result]
-  );
+  const handleSave = useCallback((name: string) => {
+    if (rank !== null || !result) return;
+    const out = saveScore({ name: name || "ACE", score: result.score, wave: result.wave, kills: result.kills, coverage: result.coverage, date: Date.now() });
+    setRows(out.rows);
+    setRank(out.rank - 1);
+  }, [rank, result]);
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-court-900">
       <canvas
         ref={canvasRef}
-        className={"absolute inset-0 h-full w-full " + (status === "playing" ? "cursor-none" : "cursor-default")}
+        className={"absolute inset-0 h-full w-full " + ((active === "solo" && status === "playing") || (active === "mp" && mpHud.phase === "playing") ? "cursor-none" : "cursor-default")}
       />
+      <div className="scanlines pointer-events-none absolute inset-0 transition-opacity duration-300" style={{ opacity: active === "solo" && status === "playing" && !isTouch ? 1 : 0 }} />
 
-      {/* lignes de balayage : désactivées sur mobile (coûteux pour rien) */}
-      <div
-        className="scanlines pointer-events-none absolute inset-0 transition-opacity duration-300"
-        style={{ opacity: status === "playing" && !isTouch ? 1 : 0 }}
-      />
-
-      {(status === "playing" || status === "paused") && (
-        <Hud
-          hud={hud}
-          muted={muted}
-          vibe={vibe}
-          isTouch={isTouch}
-          portrait={portrait}
-          onPause={() => gameRef.current?.togglePause()}
-          onMute={toggleMute}
-          onVibe={toggleVibe}
-          onFullscreen={toggleFullscreen}
-        />
+      {active === "solo" && (
+        <>
+          {(status === "playing" || status === "paused") && (
+            <Hud hud={hud} muted={muted} vibe={vibe} isTouch={isTouch} portrait={portrait}
+              onPause={() => soloRef.current?.togglePause()} onMute={toggleMute} onVibe={toggleVibe} onFullscreen={() => void toggleFullscreen()} />
+          )}
+          {status === "menu" && (
+            <StartScreen onStart={() => void startSolo()} onMultiplayer={() => void openMultiplayer()} rows={rows} best={bestScore(rows)}
+              muted={muted} onMute={toggleMute} isTouch={isTouch} vibe={vibe} onVibe={toggleVibe}
+              fullscreen={fullscreen} onFullscreen={() => void toggleFullscreen()} portrait={portrait} />
+          )}
+          {status === "paused" && (
+            <PauseScreen onResume={() => soloRef.current?.resume()} onRestart={() => void startSolo()} onMenu={() => soloRef.current?.toMenu()}
+              wave={hud.wave} score={hud.score} isTouch={isTouch} muted={muted} vibe={vibe} onMute={toggleMute} onVibe={toggleVibe} />
+          )}
+          {status === "gameover" && result && (
+            <GameOverScreen result={result} rows={rows} savedRank={rank} onSave={handleSave} onRestart={() => void startSolo()}
+              onMenu={() => soloRef.current?.toMenu()} isTouch={isTouch} muted={muted} onMute={toggleMute} />
+          )}
+        </>
       )}
 
-      {status === "menu" && (
-        <StartScreen
-          onStart={() => void start()}
-          rows={rows}
-          best={bestScore(rows)}
+      {active === "mp" && (
+        <Multiplayer
+          hud={mpHud}
+          result={mpResult}
+          error={mpError}
+          serverUrl={SERVER_URL}
           muted={muted}
-          onMute={toggleMute}
-          isTouch={isTouch}
           vibe={vibe}
+          isTouch={isTouch}
+          menuOpen={mpMenuOpen}
+          onMenuOpen={setMpMenuOpen}
+          onBack={backToSolo}
+          onStartLocal={(m) => void startLocal(m)}
+          onCreate={(n, m) => void createRoom(n, m)}
+          onJoin={(c, n) => void joinRoom(c, n)}
+          onResumeSession={() => mpRef.current?.resumeSession(SERVER_URL)}
+          onReady={(r) => mpRef.current?.setReady(r)}
+          onStartOnline={() => mpRef.current?.requestStart()}
+          onLeave={leaveRoom}
+          onPause={mpPause}
+          onResume={mpResume}
+          onMute={toggleMute}
           onVibe={toggleVibe}
-          fullscreen={fullscreen}
           onFullscreen={() => void toggleFullscreen()}
-          portrait={portrait}
-        />
-      )}
-
-      {status === "paused" && (
-        <PauseScreen
-          onResume={() => gameRef.current?.resume()}
-          onRestart={() => void start()}
-          onMenu={toMenu}
-          wave={hud.wave}
-          score={hud.score}
-          isTouch={isTouch}
-          muted={muted}
-          vibe={vibe}
-          onMute={toggleMute}
-          onVibe={toggleVibe}
-        />
-      )}
-
-      {status === "gameover" && result && (
-        <GameOverScreen
-          result={result}
-          rows={rows}
-          savedRank={rank}
-          onSave={handleSave}
-          onRestart={() => void start()}
-          onMenu={toMenu}
-          isTouch={isTouch}
-          muted={muted}
-          onMute={toggleMute}
         />
       )}
 
       {toast && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-6 flex justify-center px-4">
+        <div className="pointer-events-none absolute inset-x-0 bottom-6 z-50 flex justify-center px-4">
           <div className="panel anim-pop flex items-center gap-2 px-3 py-2">
             <Maximize className="h-4 w-4 shrink-0 text-gold" />
             <p className="font-cond text-[11px] font-extrabold leading-tight tracking-[0.14em] text-chalk">{toast}</p>

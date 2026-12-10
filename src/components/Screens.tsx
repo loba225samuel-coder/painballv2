@@ -18,6 +18,7 @@ import {
   Maximize,
   RotateCw,
   Shield,
+  Users,
 } from "lucide-react";
 import type { RunResult } from "@/game/engine";
 import { fmtTime, type ScoreRow } from "@/lib/scores";
@@ -305,6 +306,7 @@ function Tips({ rows }: { rows: { icon: typeof Target; t: string; d: string }[] 
 
 function MobileStart({
   onStart,
+  onMultiplayer,
   rows,
   best,
   muted,
@@ -368,8 +370,14 @@ function MobileStart({
           </div>
           <button onClick={onStart} className="btn flex w-full items-center justify-center gap-3 bg-cyan-hot py-4 text-lg text-court-900">
             <Play className="h-6 w-6 fill-current" />
-            JOUER
+            SOLO
           </button>
+          {onMultiplayer && (
+            <button onClick={onMultiplayer} className="btn flex w-full items-center justify-center gap-3 bg-magenta-hot py-3.5 text-base text-court-900">
+              <Users className="h-5 w-5" />
+              MULTIJOUEUR · COOP / VERSUS
+            </button>
+          )}
           <div className="grid grid-cols-2 gap-3">
             <ThumbMap compact />
             <div className="panel p-2.5">
@@ -394,7 +402,7 @@ function MobileStart({
   );
 }
 
-function DesktopStart({ onStart, rows, best, muted, onMute }: StartProps) {
+function DesktopStart({ onStart, onMultiplayer, rows, best, muted, onMute }: StartProps) {
   return (
     <div className="scroll-thin absolute inset-0 overflow-y-auto">
       <div className="stripes h-2 w-full opacity-70" />
@@ -420,9 +428,16 @@ function DesktopStart({ onStart, rows, best, muted, onMute }: StartProps) {
             <div className="mt-5 flex flex-wrap items-center gap-3">
               <Btn onClick={onStart} tone="cyan" className="text-base">
                 <span className="flex items-center gap-2">
-                  <Play className="h-4 w-4 fill-current" /> JOUER
+                  <Play className="h-4 w-4 fill-current" /> SOLO
                 </span>
               </Btn>
+              {onMultiplayer && (
+                <Btn onClick={onMultiplayer} tone="magenta" className="text-base">
+                  <span className="flex items-center gap-2">
+                    <Users className="h-4 w-4" /> MULTIJOUEUR
+                  </span>
+                </Btn>
+              )}
               <span className="flex items-center gap-2 font-cond text-[11px] font-extrabold tracking-[0.2em] text-moss">
                 <kbd className="panel px-2 py-1 text-cyan-hot">ESPACE</kbd> POUR LANCER
               </span>
@@ -474,6 +489,7 @@ function DesktopStart({ onStart, rows, best, muted, onMute }: StartProps) {
 
 interface StartProps {
   onStart: () => void;
+  onMultiplayer?: () => void;
   rows: ScoreRow[];
   best: number;
   muted: boolean;
